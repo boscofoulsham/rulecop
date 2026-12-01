@@ -336,7 +336,7 @@ function classify(unit, project) {
   const full = headingNeg ? `${unit.heading}: ${context}` : context;
   const codes = codeSpans(unit.text);
   const negated = NEGATION.test(full);
-  const sentences = plain.replace(/^[A-Z][\w /&()-]{0,40}:\s+/, '').split(/(?<=[.!?])\s+(?=[A-Z`])/);
+  const sentences = plain.split(/(?<=[.!?])\s+(?=[A-Z`])/).map((x) => x.replace(/^[A-Z][\w /&()-]{0,40}:\s+/, ''));
   const imperative = sentences.some((x) => IMPERATIVE_START.test(x) || IMPERATIVE_START.test(x.replace(LEADING_CLAUSE, '')));
   const directive = negated || DIRECTIVE.test(full) || imperative || (headingNeg && codes.length > 0);
   if (!directive) return null;
@@ -441,6 +441,24 @@ function classify(unit, project) {
   return { rule, manual: reason };
 }
 
+// One sentence that forbids two things ("Don't use `yarn` or `pnpm`") becomes one rule.
+function mergeChecks(checks) {
+  const out = [];
+  for (const c of checks) {
+    const t = c.check.type;
+    const prev = out.find((o) => o.check.type === t && ['forbid_command', 'forbid_pattern', 'protect_path'].includes(t));
+    if (!prev) {
+      out.push({ ...c, check: { ...c.check } });
+      continue;
+    }
+    prev.id = `${prev.id}-${c.id.replace(/^(no|protect)-/, '')}`;
+    if (t === 'protect_path') prev.check.paths = [...new Set([...prev.check.paths, ...c.check.paths])];
+    else prev.check.pattern = `(?:${prev.check.pattern})|(?:${c.check.pattern})`;
+    if (t === 'forbid_pattern') prev.check.paths = [...new Set([...prev.check.paths, ...c.check.paths])];
+  }
+  return out;
+}
+
 function codeCheck(code, text) {
   const known = KNOWN_CODE.find((k) => k.test(code));
   const tests = /\b(production|src|source|library)\s+code\b|\boutside\s+(?:of\s+)?tests?\b|\bexcept\s+in\s+tests?\b/i.test(text);
@@ -510,18 +528,18 @@ export function extractRules(files, root = process.cwd()) {
         rules.push(r);
         continue;
       }
-      let allDup = true;
+      // drop checks another file already produced (crediting this source), then merge the rest
+      const fresh = [];
       for (const c of res.checks) {
-        const key = checkKey(c.check);
-        if (byKey.has(key)) {
-          const existing = byKey.get(key);
+        const existing = byKey.get(checkKey(c.check));
+        if (existing) {
           if (!existing.source.includes(source)) existing.source += `, ${source}`;
-          continue;
-        }
-        allDup = false;
-        const check = { ...c.check };
-        const r = { id: uniqueId(c.id), rule: res.rule.text, source, check };
-        byKey.set(key, r);
+        } else fresh.push(c);
+      }
+      const allDup = fresh.length === 0;
+      for (const c of mergeChecks(fresh)) {
+        const r = { id: uniqueId(c.id), rule: res.rule.text, source, check: { ...c.check } };
+        byKey.set(checkKey(c.check), r);
         rules.push(r);
       }
       if (allDup) perFile[f.name].duplicates += 1;

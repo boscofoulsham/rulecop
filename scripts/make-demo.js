@@ -2,9 +2,13 @@
 // Builds a throwaway git repo that looks like a real project after an agent session:
 // base files committed, the agent's edits in the working tree, and the session transcript
 // (test/fixtures/claude-session.jsonl or codex-rollout.jsonl) with paths pointed at the repo.
-// Used by the tests and by demo.tape. Usage: node scripts/make-demo.js <empty-dir>
+// Used by the tests and by demo.tape.
+// Usage: node scripts/make-demo.js <empty-dir> [--home <dir>]
+//   --home also copies the Claude Code session to <dir>/.claude/projects/<project>/<session>.jsonl,
+//   where `rulecop check` finds it on its own. Point HOME at a temp dir; never at your real home.
 
-import { cpSync, mkdirSync, readFileSync, writeFileSync, realpathSync, existsSync, readdirSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync, realpathSync, existsSync, readdirSync, copyFileSync } from 'node:fs';
+import { encodeProjectDir } from '../src/transcripts/claude.js';
 import { join, dirname, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -41,9 +45,12 @@ export function makeScenario(dir, { agentEdits = true } = {}) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const dir = process.argv[2];
-  if (!dir) {
-    console.error('usage: node scripts/make-demo.js <empty-dir>');
+  const args = process.argv.slice(2);
+  const hi = args.indexOf('--home');
+  const home = hi === -1 ? null : args.splice(hi, 2)[1];
+  const dir = args[0];
+  if (!dir || (hi !== -1 && !home)) {
+    console.error('usage: node scripts/make-demo.js <empty-dir> [--home <dir>]');
     process.exit(2);
   }
   if (existsSync(dir) && readdirSync(dir).length) {
@@ -52,4 +59,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const s = makeScenario(dir);
   console.log(`repo:       ${s.repo}\ntranscript: ${s.claudeTranscript}\ncodex:      ${s.codexTranscript}`);
+  if (home) {
+    const projectDir = join(home, '.claude', 'projects', encodeProjectDir(s.repo));
+    mkdirSync(projectDir, { recursive: true });
+    const dest = join(projectDir, '7d2f6a1e-3c4b-4e8a-9f51-2b6c0d9e1a77.jsonl');
+    copyFileSync(s.claudeTranscript, dest);
+    console.log(`session:    ${dest}`);
+  }
 }

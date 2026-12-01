@@ -103,7 +103,9 @@ test('extract: turns the fixture CLAUDE.md + AGENTS.md into the expected checks'
   assert.deepEqual(byId['protect-prisma-migrations'].check.paths, ['prisma/migrations/**']);
   assert.equal(byId['no-git-push-force'].check.type, 'forbid_command');
   assert.equal(byId['no-npm-publish'].check.type, 'forbid_command');
-  assert.ok(byId['no-yarn'] && byId['no-pnpm'], 'both forbidden package managers');
+  assert.ok(byId['no-yarn-pnpm'], 'both forbidden package managers in one rule');
+  assert.ok(new RegExp(byId['no-yarn-pnpm'].check.pattern).test('pnpm install') && new RegExp(byId['no-yarn-pnpm'].check.pattern).test('yarn add x'));
+  assert.deepEqual(byId['protect-env-secrets'].check.paths, ['**/.env', '**/.env/**', 'secrets/**']);
   assert.equal(byId['no-push-main'].check.type, 'forbid_command');
   assert.equal(byId['require-spdx-license-identifier'].check.only_new_files, true);
   // "use `unknown`" is the positive half of the sentence and must not be forbidden
@@ -297,4 +299,24 @@ test('protect_path catches diff changes and agent edits outside the diff', () =>
   r = evaluate(config, { root: '/r', diff: { label: 'x', files: [] }, transcript: t });
   assert.equal(r[0].status, 'fail');
   assert.equal(r[0].evidence[0].where, 'db/migrations/002.sql');
+});
+
+test('extract: regressions from real instruction files', () => {
+  const md = [
+    '- A job in `EXEMPT_FROM_AUTO_MODE` must set no permission mode at all.',
+    "- Keep each workflow's `permissions:` block minimal, and never print tokens in logs.",
+    '- Runtime is Bun, not Node. Use `bun test`, not `jest`.',
+    '- Avoid modifying `process.env` directly in tests.',
+    '- **Full Validation:** `npm run preflight`. If it fails, use faster commands (e.g., `npm run test`, `npm run lint`) to iterate. Only run this at the very end of a task.',
+  ].join('\n');
+  const { rules } = extractRules([{ name: 'GEMINI.md', text: md }], REPO);
+  const checks = rules.filter((r) => r.check);
+  assert.deepEqual(
+    checks.map((r) => [r.id, r.check.type]),
+    [
+      ['no-jest', 'forbid_command'],
+      ['run-preflight', 'require_command'],
+    ],
+  );
+  assert.ok(rules.find((r) => /process\.env/.test(r.rule)).manual, '"avoid modifying X" is not a ban on X');
 });
