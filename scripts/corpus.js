@@ -5,6 +5,7 @@
 //   node scripts/corpus.js measure [--csv f] heuristic coverage over the cached corpus
 //   node scripts/corpus.js eval [--holdout|--test]  score against a hand-labelled sample in corpus/
 //                                            (or the held-out one in corpus/holdout.json)
+//   node scripts/corpus.js eval-llm [--holdout|--test]  score `init --llm` proposals (uses --llm backends)
 //   node scripts/corpus.js build <list>     (maintainers) rebuild the manifest from "owner/repo FILE" lines
 //
 // The files belong to their repos and are not committed here; the manifest records the URL,
@@ -19,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { extractRules } from '../src/extract.js';
 import { normalizeConfig } from '../src/config.js';
 import { matchesAny } from '../src/glob.js';
+import { pickBackend, proposeChecks, describeBackend } from '../src/llm.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST = join(ROOT, 'corpus', 'manifest.json');
@@ -184,6 +186,36 @@ export function evaluateSample(evalDoc, extract = extractRules) {
   return out;
 }
 
+// What would `init --llm` do with each labelled line? Sends every labelled line's text (not just the
+// ones heuristics left manual), so it measures the LLM alone. Needs a real backend to mean anything.
+export async function evaluateLlm(evalDoc, { backend, env = process.env } = {}) {
+  const items = evalDoc.items.filter((it) => existsSync(cachePath(it.repo, it.file)));
+  const texts = items.map((it) => {
+    const all = extractRules([{ name: it.file, text: readFileSync(cachePath(it.repo, it.file), 'utf8') }], tmpdir()).rules;
+    const r = all.find((x) => x.source.split(/,\s*/).includes(`${it.file}:${it.line}`));
+    return { rule: r ? r.rule : it.excerpt };
+  });
+  const validate = (check) => normalizeConfig({ rules: [{ id: 'x', check }] });
+  const props = await proposeChecks(texts, { backend, env, validate });
+  const out = { checkable: 0, judgement: 0, notRule: 0, correct: 0, wrongCheck: 0, judgedReal: 0, judgedNonRule: 0, checksOnNonRule: 0 };
+  items.forEach((it, i) => {
+    const p = props.get(i);
+    if (it.label === 'not_rule') out.notRule += 1;
+    else if (it.label === 'judgement') out.judgement += 1;
+    else out.checkable += 1;
+    if (!p) return;
+    if (p.kind === 'check') {
+      if (it.label === 'checkable' && satisfies({ check: p.check }, it.expect)) out.correct += 1;
+      else if (it.label === 'not_rule') out.checksOnNonRule += 1;
+      else out.wrongCheck += 1;
+    } else if (p.kind === 'judge') {
+      if (it.label === 'not_rule') out.judgedNonRule += 1;
+      else out.judgedReal += 1;
+    }
+  });
+  return out;
+}
+
 async function build(listFile) {
   const files = [];
   for (const line of readFileSync(listFile, 'utf8').split('\n')) {
@@ -214,6 +246,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       console.log(`sample: ${r.items} lines (${r.notRule} not rules, ${r.judgement} judgement, ${r.checkable} checkable)${r.missing ? `, ${r.missing} missing` : ''}`);
       console.log(`correct checks: ${r.correct}  -> coverage of real rules ${(r.coverage * 100).toFixed(1)}% (${r.correct}/${r.checkable + r.judgement}), of checkable rules ${(r.checkableRecall * 100).toFixed(1)}% (${r.correct}/${r.checkable})`);
       console.log(`lines given a check: ${r.produced}  -> precision ${(r.precision * 100).toFixed(1)}% (wrong: ${r.wrongOnRule} on real rules, ${r.wrongOnNonRule} on non-rules)`);
+    } else if (cmd === 'eval-llm') {
+      const file = process.argv.includes('--holdout') ? 'holdout.json' : process.argv.includes('--test') ? 'test.json' : 'eval.json';
+      const backend = pickBackend(process.env.RULECOP_LLM_BACKEND || 'auto');
+      console.error(`sending the labelled lines in corpus/${file} to ${describeBackend(backend)}`);
+      const r = await evaluateLlm(JSON.parse(readFileSync(join(ROOT, 'corpus', file), 'utf8')), { backend });
+      const real = r.checkable + r.judgement;
+      console.log(`corpus/${file}: ${real} real rules (${r.checkable} checkable, ${r.judgement} judgement), ${r.notRule} not rules`);
+      console.log(`correct mechanical checks: ${r.correct}/${r.checkable}; wrong checks: ${r.wrongCheck} on real rules, ${r.checksOnNonRule} on non-rules`);
+      console.log(`sent to judge: ${r.judgedReal}/${real} real rules (+${r.judgedNonRule} non-rules); judge accuracy needs sessions and isn't scored here`);
+      console.log(`covered by a correct check or a judge rule: ${(((r.correct + r.judgedReal) / real) * 100).toFixed(1)}% (${r.correct + r.judgedReal}/${real})`);
     } else if (cmd === 'measure') {
       const t = measure(manifest, { csv: arg === '--csv' ? val : null });
       console.log(`files: ${t.files}  rules: ${t.rules}  checks: ${t.checks}  manual: ${t.manual}  coverage: ${(t.coverage * 100).toFixed(1)}%`);
