@@ -53,7 +53,7 @@ const PHRASE_PATTERNS = [
 ];
 
 const GIT_FORCE_PUSH = String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:--force(?![\w-])|-f\b))`;
-const RM_RF = String.raw`(?:^|[\s;&|(])rm\s+(?=[^;&|\n]*(?:\s-[a-zA-Z]*r[a-zA-Z]*f|\s-[a-zA-Z]*f[a-zA-Z]*r|--recursive))`;
+const RM_RF = String.raw`(?:^|[\s;&|(])rm(?=\s)(?=[^;&|\n]*(?:\s-[a-zA-Z]*r[a-zA-Z]*f|\s-[a-zA-Z]*f[a-zA-Z]*r|--recursive))`;
 
 const PHRASE_COMMANDS = [
   { re: /force[- ]push|push\s+--force|force\s+push/i, id: 'no-force-push', label: 'git push --force', pattern: GIT_FORCE_PUSH },
@@ -71,7 +71,7 @@ const IMPERATIVE_START = /^(use|run|keep|write|add|put|prefer|avoid|never|always
 const LEADING_CLAUSE = /^(?:when|if|before|after|once|while|unless|whenever|for)\b[^,]{0,120},\s*/i;
 const PATH_VERB = /\b(edit|modify|touch|change|write\s+to|overwrite|delete|remove|rename|commit|check\s+in|update|regenerate\s+by\s+hand|hand[- ]edit)\b/i;
 const REQUIRE_CMD_CONTEXT = /\b(before|prior\s+to|until|unless|without|once\s+you|when\s+you(?:'re|\s+are)?\s+done|after\s+(?:every|each|any|making|changing|editing|you\s+(?:change|edit|modify)))\b/i;
-const REQUIRE_CMD_VERB = /\b(run|execute|re-?run|make\s+sure|ensure|verify|check|pass(?:es|ing)?)\b/i;
+const REQUIRE_CMD_VERB = /\b(run(?:ning)?|execut(?:e|ing)|re-?run(?:ning)?|make\s+sure|ensure|verify|check|pass(?:es|ing)?)\b/i;
 
 function stripMd(s) {
   return s
@@ -369,7 +369,7 @@ function classify(unit, project) {
       return { rule, checks };
     }
     if (!codes.length && PATH_VERB.test(full)) {
-      const bare = [...full.matchAll(/(?:^|\s)((?:\.?[\w-]+\/)+[\w.*-]*)(?=[\s,.;:)]|$)/g)].map((m) => m[1]).filter((p) => !/^https?:/.test(p));
+      const bare = [...full.matchAll(/(?:^|\s)((?:\.?[\w-]+\/)+[\w.*-]*)(?=[\s,.;:)]|$)/g)].map((m) => m[1].replace(/[.,;:]+$/, '')).filter((p) => p && !/^https?:/.test(p));
       if (bare.length) {
         for (const p of bare) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
         return { rule, checks };
