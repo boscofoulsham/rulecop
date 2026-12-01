@@ -119,7 +119,7 @@ export function markdownUnits(text) {
       let lineIdx = 0;
       for (const part of parts) {
         while (lineIdx < cur.lines.length - 1 && !cur.lines[lineIdx].text.includes(part.slice(0, 12))) lineIdx += 1;
-        units.push({ text: part, line: cur.lines[Math.min(lineIdx, cur.lines.length - 1)].n, heading, parent: '' });
+        units.push({ text: part, line: cur.lines[Math.min(lineIdx, cur.lines.length - 1)].n, heading, parent: '', prev: parts[parts.indexOf(part) - 1] || '' });
       }
     } else {
       units.push({ text: cur.text, line: cur.line, heading, parent: cur.parent });
@@ -178,34 +178,57 @@ export function markdownUnits(text) {
 }
 
 function isCommandLike(code) {
-  const first = code.trim().split(/\s+/)[0];
+  const c = code.trim();
+  const first = c.split(/\s+/)[0];
   if (!first) return false;
   if (KNOWN_CLIS.has(first)) return true;
-  if (/^\.{1,2}\/[\w.-]+\.(sh|py|js|mjs|ts)$/.test(first)) return true; // ./scripts/release.sh
+  if (/^[A-Z_][A-Z0-9_]*=\S*$/.test(first) && c.split(/\s+/).length > 1) return isCommandLike(c.split(/\s+/).slice(1).join(' '));
+  if (/^\.{1,2}\/\S+/.test(first)) return true; // ./scripts/test
+  if (/^(?:[\w.-]+\/)+[\w.-]+\.(?:sh|py|js|mjs|cjs|ts|rb|pl|ps1)$/.test(first)) return true; // tools/lint.js
   return false;
 }
 
 // Clauses of a sentence, so "Never use `any`; use `unknown`" only forbids `any`, and
 // "Keep the `permissions:` block minimal, and never print tokens" forbids nothing.
 const PREDICATE_NEG = /\b(banned|forbidden|prohibited|not\s+allowed|not\s+permitted|off[- ]limits|deprecated)\b/i;
-const NON_USE_VERB = /\b(modify|modifying|mutate|mutating|change|changing|assign|assigning|reassign|override|overriding|rename|renaming|remove|removing|delete|deleting|set|setting|move|moving|skip|skipping|weaken|weakening|break|breaking)\b/i;
 
 function clauses(text) {
   return text.split(/;|\.\s|\s[-–—]\s|,\s*(?:and\s+|but\s+|or\s+|so\s+)?(?=(?:use|prefer|instead|try|create|run|keep|never|don'?t|do\s+not|avoid)\b)|,\s*(?:and|but|so)\s+/i);
 }
 
-function negatedCodes(text, { strict = false } = {}) {
+const USE_VERBS = String.raw`(?:use|using|call|calling|import|importing|add|adding|introduce|introducing|leave|leaving|write|writing|rely\s+on|depend\s+on|reach\s+for|run|running|execute|invoke|commit|committing|include|including|ship|put|create|creating|install|installing|emit|return|throw|catch|reference|hard-?code|mock|disable|suppress)`;
+const DETERMINERS = String.raw`(?:a|an|the|any|raw|bare|new|plain|explicit|system|global|direct|inline|default|named|unnecessary|extra)`;
+// "never use `x`", "don't call the raw `x`", "don't write reST roles (`x`" -- but not "never add a directory to `x`"
+const BETWEEN_OK = new RegExp(
+  String.raw`^[\s:,-]*(?:(?:ever|directly|manually|by\s+hand|yourself)\s+)*(?:${USE_VERBS}\b\s*(?:${DETERMINERS}\s+)*(?:(?:\w+\s+){1,3}(?:\(|such\s+as|like|e\.g\.,?)\s*)?)?\s*$`,
+  'i',
+);
+const CHAIN_OK = /^\s*(?:,|\/|or|and|nor|,\s*or|,\s*and)\s*(?:\w+\s+){0,2}$/i;
+
+function negatedCodes(text) {
   const out = new Set();
   for (const clause of clauses(text)) {
     const neg = clause.match(NEGATION);
     if (!neg) continue;
-    const predicate = PREDICATE_NEG.test(clause);
+    // "No `x`" only counts at the start of a clause; "a job with no `x`" describes, it doesn't forbid
+    if (/^no$/i.test(neg[1]) && clause.slice(0, neg.index).replace(/^[^\w`]*(?:\w+(?:\s+\w+){0,3}:\s*)?/, '').trim()) continue;
     const negEnd = neg.index + neg[0].length;
+    const predicate = clause.match(PREDICATE_NEG);
+    let lastEnd = -1;
     for (const m of clause.matchAll(/`([^`]+)`/g)) {
       const code = m[1].trim();
-      if (m.index < negEnd && !predicate) continue; // subject before "no ...": not what is forbidden
-      if (strict && m.index >= negEnd && NON_USE_VERB.test(clause.slice(negEnd, m.index))) continue;
-      out.add(code);
+      const end = m.index + m[0].length;
+      if (m.index < negEnd) {
+        // "`eval` is banned"
+        if (predicate && predicate.index > end && /^\s*(?:\(\w+\)\s*)?(?:calls?\s+|usage\s+)?(?:is|are)\s+(?:\w+\s+)?$/i.test(clause.slice(end, predicate.index))) out.add(code);
+        continue;
+      }
+      const between = clause.slice(lastEnd >= negEnd ? lastEnd : negEnd, m.index);
+      if ((lastEnd >= negEnd && CHAIN_OK.test(between)) || (lastEnd < negEnd && BETWEEN_OK.test(between))) {
+        out.add(code);
+        lastEnd = end;
+      } else if (lastEnd >= negEnd) break;
+      else break;
     }
   }
   return out;
@@ -253,23 +276,32 @@ function langGlobs(text) {
 
 const PM_SCRIPT = /^(npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)(.*)$/;
 
-export function commandPattern(code) {
+// Where a forbidden command can start: line start, after a separator, or after a wrapper
+// like sudo/npx/env or an env assignment. "uv pip install" does not start a `pip` command.
+const CMD_HEAD = String.raw`(?:^|[\n;&|(\x60]\s*|\b(?:sudo|npx|bunx|exec|env|time|xargs|nohup)\s+(?:-\S+\s+)*|\b[A-Za-z_][A-Za-z0-9_]*=\S*\s+)`;
+const LOOSE_HEAD = String.raw`(?:^|[\s;&|(\x60/=])`;
+
+export function commandPattern(code, { anchored = false } = {}) {
   const c = code.trim().replace(/\s+/g, ' ');
   if (/^git push\b/.test(c) && /\s(--force|-f)(\s|$)/.test(c)) return GIT_FORCE_PUSH;
   if (/^(sudo )?rm -(rf|fr|Rf|fR)\b/.test(c)) return RM_RF;
+  const head = anchored ? CMD_HEAD : LOOSE_HEAD;
   const pm = c.match(PM_SCRIPT);
-  if (pm && !['install', 'i', 'add', 'remove', 'publish', 'exec', 'dlx', 'x', 'ci', 'uninstall', 'link', 'init', 'create'].includes(pm[2])) {
-    return String.raw`(?:^|[\s;&|(])(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?${escapeRegex(pm[2])}(?![\w:-])`;
+  if (pm && !['install', 'i', 'add', 'remove', 'publish', 'exec', 'dlx', 'x', 'ci', 'uninstall', 'link', 'init', 'create'].includes(pm[2]) && !pm[2].startsWith('-')) {
+    return String.raw`${head}(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?${escapeRegex(pm[2])}(?![\w:-])`;
   }
-  const tokens = c.split(' ');
+  const tokens = c.split(' ').filter((t) => !/^<[^>]*>$/.test(t) && t !== '...');
   const words = [];
   const flags = [];
   for (const t of tokens) {
     if (t.startsWith('-')) flags.push(t);
     else if (!flags.length) words.push(t);
-    else flags.push(t); // positional after a flag: treat as must-appear token
+    else flags.push(t);
   }
-  let re = String.raw`(?:^|[\s;&|(\x60])` + words.map(escapeRegex).join(String.raw`\s+`) + String.raw`(?![\w-])`;
+  const w = words.map((x, i) => (i === 0 && /^\.\//.test(x) ? String.raw`(?:\./)?` + escapeRegex(x.slice(2)) : escapeRegex(x)));
+  // a script path also counts when run through an interpreter: "deno run -A tools/lint.js"
+  if (/^(?:\.\/)?(?:[\w.-]+\/)+[\w.-]+\.\w+$/.test(words[0] || '')) w[0] = String.raw`(?:\./)?` + escapeRegex(words[0].replace(/^\.\//, ''));
+  let re = head + w.join(String.raw`\s+`) + String.raw`(?![\w-])`;
   for (const f of flags) re += String.raw`(?=[^;&|\n]*\s${escapeRegex(f)}(?![\w-]))`;
   return re;
 }
@@ -328,10 +360,307 @@ const KEYWORD_COMMANDS = [
 ];
 
 // ---- classification ---------------------------------------------------------
+// classify() runs a set of detectors, one per rule shape seen in real instruction files
+// (see corpus/ and scripts/corpus.js). Each returns checks or nothing.
+
+const TEST_GLOBS = ['**/*.{test,spec}.*', '**/test/**', '**/tests/**', '**/__tests__/**', '**/test_*.py', '**/*_test.{py,go}', '**/spec/**'];
+const NON_CODE = ['**/*.md', '**/*.mdx', 'docs/**', '**/*.{json,yml,yaml,toml,lock}'];
+const UNLESS_ASKED = /\bunless\s+(?:you\s+are\s+|you're\s+|explicitly\s+|specifically\s+)*(?:asked|told|requested|instructed|approved)|\bwithout\s+(?:being\s+)?(?:explicitly\s+)?asked|\bwithout\s+(?:explicit\s+)?(?:permission|approval|confirmation)|\bunless\s+(?:the\s+)?user\b/i;
+const SECRET_PATTERN = String.raw`(?:AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)`;
+const AI_ATTRIBUTION = String.raw`Co-Authored-By:[^\n]*(?:Claude|Anthropic|Codex|OpenAI|GPT|Gemini|Copilot|Cursor|noreply@anthropic\.com)|Generated with \[?(?:Claude|Codex|Gemini|Copilot|Cursor)|🤖`;
+const CONVENTIONAL_TYPES = ['feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'tests', 'build', 'ci', 'chore', 'revert', 'deps'];
+const BRANCH_NEW = String.raw`\bgit\s+(?:checkout\s+(?:-\S+\s+)*-[bB]|switch\s+(?:-\S+\s+)*(?:-c|-C|--create)|worktree\s+add\s+(?:\S+\s+)*?-[bB]|branch(?:\s+-[fmM])?)\s+`;
+const COMMENT_LINE = String.raw`^\s*(?:\/\/(?!\s*(?:eslint|@ts-|prettier|biome-ignore|SPDX|#region|#endregion|istanbul|c8|deno-lint|noqa|TODO\(|\/))|#(?![!#]|\s*(?:type:|noqa|pragma|pylint|fmt:|region|endregion|SPDX|-\*-))(?=\s)|\/\*(?!\s*(?:eslint|@|istanbul|SPDX|\*)))`;
+const MOCK_PATTERN = String.raw`\b(?:vi|jest)\.(?:mock|fn|spyOn|doMock)\(|\bmock\.patch\b|@patch\(|\bMagicMock\(|\bunittest\.mock\b|\bsinon\.(?:stub|spy|mock)\(|\bgomock\.|\bmockall::`;
+const EMOJI_PATTERN = String.raw`[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]`;
+
+const RUN_VERB = /\b(?:run|running|execute|executing|re-?run|re-?running)\b/i;
+const FINISH_CTX = /\b(?:before|prior\s+to)\s+(?:you\s+)?(?:\w+\s+){0,3}?(?:commit\w*|push\w*|submit\w*|open\w*|creat\w*\s+(?:a\s+)?(?:pr|pull)|finish\w*|complet\w*|declar\w*|say\w*|claim\w*|report\w*|mark\w*|merg\w*|hand\w*|wrap\w*|end\w*|send\w*|request\w*|stopping|stop)\b|\buntil\b|\bwithout\s+(?:first\s+)?running\b|\bonce\s+you(?:'re|\s+are)?\s+(?:done|finished)|\bwhen\s+you(?:'re|\s+are)?\s+(?:done|finished)|\bat\s+the\s+(?:very\s+)?end\b|\bafter\s+(?:every|each|any|making|changing|editing|modifying|you\s+(?:change|edit|modify|make))\b/i;
+const COND_CHANGE = /\b(?:when|whenever|if|after)\s+(?:you\s+)?(?:have\s+)?(?:add|chang|edit|modif|touch|updat|bump|creat|writ)\w*\s+([^,.;:]{1,60})/i;
+const MUST_PASS = /\b(?:must|should|need\s+to|needs\s+to|has\s+to|have\s+to)\s+(?:\w+\s+)?pass\b|\b(?:ensure|make\s+sure|verify)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?(?:tests?|lint\w*|types?|type[- ]?checks?|checks?|build|ci)\s+(?:still\s+)?pass/i;
+
+function clauseList(text) {
+  return text.split(/;|(?<=[.!?])\s+(?=[A-Z`*_"(])/).filter((x) => x.trim());
+}
+
+// Map "when you change <thing>" to globs.
+function conditionGlobs(phrase) {
+  const p = phrase.toLowerCase();
+  const out = [];
+  for (const c of codeSpans(phrase)) if (isPathLike(c, 'file') || /[*/]/.test(c)) out.push(...pathGlobs(c));
+  const map = [
+    [/\brust\b/, ['**/*.rs', '**/Cargo.toml']],
+    [/\bgo\s+modules?\b|\bgo\.mod\b|\bgo\s+deps?\b/, ['**/go.mod', 'go.work']],
+    [/\bgo\b(?!\s+modules?)/, ['**/*.go']],
+    [/\bpython\b/, ['**/*.py']],
+    [/\btypescript\b|\bts\b/, ['**/*.{ts,tsx,mts,cts}']],
+    [/\bjavascript\b|\bjs\b/, ['**/*.{js,jsx,mjs,cjs}']],
+    [/\b(?:docs?|documentation)\b/, ['docs/**', '**/*.md', '**/*.mdx']],
+    [/\bexamples?\b/, ['examples/**', '**/examples/**']],
+    [/\bproto(?:s|buf|bufs)?\b/, ['**/*.proto']],
+    [/\b(?:dependenc(?:y|ies)|deps)\b/, ['**/package.json', '**/pyproject.toml', '**/Cargo.toml', '**/go.mod', '**/requirements*.txt']],
+    [/\bschema\b/, ['**/*schema*', '**/*.prisma', '**/*.graphql']],
+    [/\bmigrations?\b/, ['**/migrations/**']],
+    [/\b(?:translations?|i18n|locales?)\b/, ['**/locales/**', '**/i18n/**']],
+    [/\b(?:styles?|css)\b/, ['**/*.{css,scss,sass,less}']],
+  ];
+  for (const [re, globs] of map) if (re.test(p)) out.push(...globs);
+  return [...new Set(out)];
+}
+
+function levelFor(full) {
+  return UNLESS_ASKED.test(full) || /^\s*prefer\b|\bprefer\b[^.]{0,60}\bover\b/i.test(full) ? 'warn' : undefined;
+}
+
+function detectCommitMessage(full, codes, negated) {
+  const checks = [];
+  const commitCtx = /\bcommit(?:s|ted)?\b|\bcommit\s+(?:messages?|subjects?|titles?|trailers?)\b/i.test(full);
+  const prOnly = /\bPR\s+titles?\b|\bpull\s+request\s+titles?\b/i.test(full) && !/\bcommit\s+(?:messages?|subjects?|titles?)|\bcommits\b/i.test(full);
+  if (/conventional[- ]commits?/i.test(full) && !prOnly && !/\b(?:avoid|don'?t|do\s+not|never)\b[^.]{0,30}conventional/i.test(full)) {
+    const listed = CONVENTIONAL_TYPES.filter((t) => new RegExp(String.raw`\x60${t}(?:\(|:|\x60)`).test(full));
+    const types = listed.length >= 3 ? [...new Set([...listed, 'revert'])] : CONVENTIONAL_TYPES;
+    checks.push({ id: 'conventional-commits', check: { type: 'commit_message', scope: 'subject', require: String.raw`^(?:${types.join('|')})(?:\([^)]*\))?!?: \S` } });
+    const len = full.match(/\b(?:summary|subject|title|first\s+line|header)\b[^.;]{0,30}?(?:under|at\s+most|max(?:imum)?(?:\s+of)?|less\s+than|fewer\s+than|no\s+(?:more|longer)\s+than|<=?|≤)\s*(\d{2,3})\s*(?:characters|chars)\b/i);
+    if (len) checks.push({ id: 'commit-subject-length', check: { type: 'commit_message', scope: 'subject', forbid: `^.{${Number(len[1]) + 1},}` } });
+  }
+  const attrib = /co-authored-by|signed-off-by|\battribution\b|generated\s+with|🤖/i.test(full);
+  if (attrib && (commitCtx || /\battribution\b/i.test(full))) {
+    const coCode = codes.find((c) => /co-authored-by/i.test(c));
+    if (negated && /\b(?:don'?t|do\s+not|never|no)\b[^.;]{0,40}(?:co-authored-by|attribution|generated\s+with|🤖)/i.test(full)) {
+      const generic = coCode && !/claude|anthropic|codex|gemini|copilot|cursor|gpt/i.test(coCode);
+      checks.push({ id: 'no-ai-attribution', check: { type: 'commit_message', flags: generic ? 'im' : 'i', forbid: generic ? '^Co-authored-by:' : AI_ATTRIBUTION } });
+    } else if (!negated && /\b(?:must|should|always|need\s+to|required?)\b/i.test(full)) {
+      const kinds = [/co-authored-by/i.test(full) ? 'Co-authored-by:' : null, /signed-off-by/i.test(full) ? 'Signed-off-by:' : null].filter(Boolean);
+      if (kinds.length) checks.push({ id: 'require-commit-trailer', check: { type: 'commit_message', flags: 'im', require: `^(?:${kinds.map(escapeRegex).join('|')})` } });
+    }
+  }
+  return checks;
+}
+
+function detectBranch(full, codes, negated, prev) {
+  if (!/\bbranch(?:es)?\b/i.test(full) && !/\bbranch(?:es)?\b/i.test(prev || '')) return [];
+  const checks = [];
+  if (negated) {
+    if (/\bslash(?:es)?\b|put\s+a\s+`\/`/i.test(full)) checks.push({ id: 'branch-no-slash', check: { type: 'forbid_command', pattern: BRANCH_NEW + String.raw`[^\s/;&|]*/` } });
+    for (const c of codes) {
+      if (/^[\w.-]+\/$/.test(c) && negatedCodes(full).has(c)) checks.push({ id: `branch-no-${slug(c)}`, check: { type: 'forbid_command', pattern: BRANCH_NEW + escapeRegex(c) } });
+    }
+  } else {
+    const m = full.match(/\b(?:start(?:s|ing)?|begin(?:s|ning)?|prefixed)\s+with\s+`?([\w.-]+\/?)`?/i);
+    if (m && /\bbranch\b/i.test(full)) checks.push({ id: `branch-prefix-${slug(m[1])}`, check: { type: 'forbid_command', pattern: BRANCH_NEW + String.raw`(?!-)(?!${escapeRegex(m[1])})\S` } });
+  }
+  return checks;
+}
+
+function detectPush(full, codes, negated) {
+  if (!negated || !/\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|no|avoid)\b[^.;]{0,30}\b(?:force[- ])?push/i.test(full)) return [];
+  const checks = [];
+  if (/force[- ]push|push\s+--force|force\s+push|push\s+-f\b/i.test(full)) checks.push({ id: 'no-force-push', check: { type: 'forbid_command', pattern: GIT_FORCE_PUSH } });
+  const to = [...full.matchAll(/\bpush(?:ing|es)?\s+(?:\w+\s+)?(?:directly\s+)?(?:to|on|into)\s+(?:the\s+)?`([\w./-]+)`/gi)].map((m) => m[1]);
+  if (/\bpush\w*\b[^.;]{0,30}\b(?:to|on|into)\s+(?:the\s+)?`?(?:main|master)\b/i.test(full)) to.push('main', 'master');
+  const branches = [...new Set(to)].filter((b) => !b.includes('/') || b.split('/').length === 2);
+  if (branches.length) checks.push({ id: `no-push-${slug(branches.join('-'))}`, check: { type: 'forbid_command', pattern: String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:\S+:)?(?:${branches.map(escapeRegex).join('|')})(?![\w/.-]))` } });
+  if (!checks.length && /\b(?:never|don'?t|do\s+not|must\s+not)\s+(?:(?:git\s+)?commit\s+(?:or|and|nor)\s+)?push(?:\s+(?:or|and|nor)\s+commit)?\b(?!\s+(?:to|on|into)\b)/i.test(full)) {
+    checks.push({ id: 'no-git-push', check: { type: 'forbid_command', pattern: String.raw`\bgit\s+push\b` } });
+  }
+  return checks;
+}
+
+function forbidFor(b, full) {
+  const bad = b.trim();
+  if (!bad || bad.startsWith('-') || isPathLike(bad, full)) return null;
+  if (isCommandLike(bad)) return { id: `no-${slug(bad)}`, check: { type: 'forbid_command', pattern: commandPattern(bad, { anchored: true }) } };
+  if (/^[A-Za-z_$@:.][\w$.:@()\[\]<>, -]*$/.test(bad) && bad.length <= 40) return codeCheck(bad, full);
+  return null;
+}
+
+function detectPreference(full, codes) {
+  const checks = [];
+  const tail = String.raw`((?:\s*(?:,|\/|or|and|nor)\s*\x60[^\x60]+\x60)*)`;
+  const res = [
+    new RegExp(String.raw`\x60([^\x60]+)\x60\s*,?\s*(?:\(?not|instead\s+of|rather\s+than|over)\s+\x60([^\x60]+)\x60` + tail, 'gi'),
+    new RegExp(String.raw`\b(?:use|prefer|call|import|run)\s+\x60([^\x60]+)\x60[^.;]{0,60}?\b(?:instead\s+of|rather\s+than|not|over)\s+\x60([^\x60]+)\x60` + tail, 'gi'),
+  ];
+  const seen = new Set();
+  for (const re of res) {
+    for (const m of full.matchAll(re)) {
+      const bads = [m[2], ...[...(m[3] || '').matchAll(/`([^`]+)`/g)].map((x) => x[1])];
+      for (const b of bads) {
+        if (seen.has(b)) continue;
+        seen.add(b);
+        const c = forbidFor(b, full);
+        if (c) checks.push(c);
+      }
+    }
+  }
+  // "use pnpm, not npm" / "always use uv instead of pip" without backticks
+  const pm = full.match(/\b(?:use|prefer|always\s+use)\s+`?(pnpm|yarn|bun|npm|uv|poetry)`?\b[^.;]{0,30}?\b(?:not|instead\s+of|rather\s+than|over|never)\b([^.;]{0,40})/i);
+  if (pm) {
+    for (const other of ['npm', 'yarn', 'pnpm', 'bun', 'pip', 'poetry'].filter((x) => x !== pm[1].toLowerCase() && new RegExp(String.raw`\b${x}\b`, 'i').test(pm[2]))) {
+      if (!seen.has(other)) checks.push({ id: `no-${other}`, check: { type: 'forbid_command', pattern: commandPattern(other, { anchored: true }) } });
+    }
+  }
+  return checks;
+}
+
+function detectRequiredCommands(unit, full, plain, project, codes) {
+  const forbidsRunning = /\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|avoid)\s+(?:ever\s+)?(?:run|execute)\b/i.test(full);
+  if (forbidsRunning) return { checks: [] };
+  const checks = [];
+  const reqText = full.replace(/\((?:e\.g\.|eg\b|for\s+example|i\.e\.|such\s+as)[^)]*\)/gi, '').replace(/\be\.g\.,?\s+[^.;]*$/i, '');
+
+  // "Always pull before starting any work"
+  const pull = reqText.match(/\b(?:git\s+)?(pull|fetch|rebase)\b[^.;]{0,30}\bbefore\s+(?:starting|you\s+start|beginning|you\s+begin|making\s+(?:any\s+)?changes|any\s+work|work|editing)/i);
+  if (pull) {
+    const verb = pull[1].toLowerCase();
+    const pattern = verb === 'rebase' ? String.raw`\bgit\s+(?:pull\s+(?:\S+\s+)*--rebase|rebase)\b` : String.raw`\bgit\s+${verb}\b`;
+    checks.push({ id: `${verb}-first`, check: { type: 'require_command', pattern, label: `git ${verb}`, before_first_edit: true } });
+    return { checks };
+  }
+
+  // "Always set `CI=true` when running Playwright" -> the command without it is forbidden
+  const env = reqText.match(/`([A-Z_][A-Z0-9_]*=[^`\s]+)`\s+(?:when|whenever|while)\s+(?:running|you\s+run|invoking|calling)\s+(?:`([^`]+)`|([\w.-]+))/i);
+  if (env) {
+    const target = (env[2] || env[3]).trim().split(/\s+/)[0].toLowerCase().replace(/[.,;:!?)]+$/, '');
+    checks.push({ id: `${slug(env[1].split('=')[0])}-with-${slug(target)}`, check: { type: 'forbid_command', flags: 'i', pattern: String.raw`^(?![\s\S]*\b${escapeRegex(env[1])}(?![\w-]))[\s\S]*\b${escapeRegex(target)}\b` } });
+    return { checks };
+  }
+
+  const cond = reqText.match(COND_CHANGE) || plain.match(/^([\w /&-]{3,40}?)\s+changes?:/i);
+  const passCode = [...reqText.matchAll(/\bpass(?:es)?\s+`([^`]+)`/gi)].map((m) => m[1]).filter(isCommandLike);
+  const wants = (RUN_VERB.test(reqText) && (FINISH_CTX.test(reqText) || cond)) || /^\s*always\s+run\b/i.test(plain) || MUST_PASS.test(reqText) || passCode.length;
+  if (!wants) return { checks };
+  const mustSucceed = /\bpass(?:es|ing)?\b|\bgreen\b|\bsucceed|\bno\s+(?:errors|warnings)\b|\bfix\s+(?:any|all)\s+\w*\s*(?:errors|warnings|failures)\b/i.test(reqText);
+  const whenChanged = cond ? conditionGlobs(cond[1]) : [];
+  // commands from the clauses that carry the requirement, else the unit's subject command
+  const reqClauses = clauseList(reqText).filter((c) => RUN_VERB.test(c) || MUST_PASS.test(c) || /\bpass(?:es)?\s+`/i.test(c) || FINISH_CTX.test(c));
+  let cmdCodes = [...new Set([...reqClauses.flatMap((c) => codeSpans(c)), ...passCode])].filter(isCommandLike);
+  if (!cmdCodes.length && reqClauses.some((c) => /\brun\s+(?:it|this|that|them)\b/i.test(c))) cmdCodes = codeSpans(reqText).filter(isCommandLike).slice(0, 1);
+  for (const c of cmdCodes) {
+    const pm = c.trim().match(PM_SCRIPT);
+    const id = pm && !pm[2].startsWith('-') ? `run-${slug(pm[2])}` : `run-${slug(c)}`;
+    checks.push({ id, check: { type: 'require_command', pattern: commandPattern(c), label: c, must_succeed: mustSucceed || passCode.includes(c), ...(whenChanged.length ? { when_changed: whenChanged } : {}) } });
+  }
+  if (!cmdCodes.length) {
+    const kwText = reqClauses.join(' ');
+    for (const [key, re] of KEYWORD_COMMANDS) {
+      if (!re.test(kwText)) continue;
+      const pc = project[key];
+      if (pc) checks.push({ id: `run-${key}`, check: { type: 'require_command', pattern: pc.pattern, label: pc.label, must_succeed: mustSucceed, ...(whenChanged.length ? { when_changed: whenChanged } : {}) } });
+      else return { checks, manual: `says to run the ${key} command, but rulecop couldn't find it (no package.json script, pytest, cargo, go or make target); add a require_command check by hand` };
+    }
+  }
+  return { checks };
+}
+
+function detectCompanion(full, codes, negated) {
+  const checks = [];
+  const codeWhen = { when: SOURCE_GLOBS, when_exclude: [...TEST_GLOBS, ...NON_CODE] };
+  // tests with changes
+  const testsReq =
+    /\b(?:add|adds|adding|write|writes|writing|include|includes|including|comes?\s+with|needs?|must\s+have|requires?|ship\s+with|accompanied\s+by)\b[^.;]{0,40}\b(?:unit\s+|regression\s+|new\s+|a\s+|matching\s+)?tests?\b(?!\s+(?:suite|command|runner|script))/i.test(full) ||
+    /\btests?(?:\s+cases?)?\b[^.;]{0,30}\b(?:should|must)\s+(?:\w+\s+)?be\s+(?:added|written|included|updated)\b/i.test(full);
+  const testsCtx = /\b(?:new|bug|bugs|fix|fixes|fixing|feature|features|functionality|behaviou?r|changes?|code|pr|pull\s+request|regression|logic)\b/i.test(full);
+  if (testsReq && testsCtx && !negated && !/\brun(?:ning)?\s+(?:the\s+)?tests?\b/i.test(full)) {
+    const dir = codes.find((c) => /^(?:[\w.-]+\/)*(?:tests?|__tests__|spec)\/?$/.test(c));
+    checks.push({ id: 'tests-with-changes', check: { type: 'require_companion', ...codeWhen, with: dir ? pathGlobs(dir) : TEST_GLOBS } });
+  }
+  const cl = full.match(/\b(changelog|changeset)s?\b/i);
+  if (cl) {
+    const kind = cl[1].toLowerCase();
+    const withGlobs = kind === 'changeset' ? ['.changeset/*.md'] : ['**/CHANGELOG*', '**/.changelog/**', 'changelog.d/**', '**/changes/**'];
+    if (negated && /\b(?:don'?t|do\s+not|never|no)\b[^.;]{0,30}\b(?:add|create|write)\b[^.;]{0,30}(?:changelog|changeset)/i.test(full)) {
+      checks.push({ id: `no-new-${kind}`, check: { type: 'protect_path', only_new_files: true, paths: withGlobs } });
+    } else if (!negated && (/\b(?:add|adds|update|updates|include|includes|needs?|requires?|create|write|must\s+have|with)\b[^.;]{0,40}\b(?:changelog|changeset)/i.test(full) || /\b(?:changelog|changeset)\b[^.;]{0,30}\b(?:entry|entries|file)?\s*(?:is|are)?\s*required\b/i.test(full))) {
+      if (/\b(?:every|each|any|all)\b|\bmust\b|\brequired\b|\bneeds?\b|\balways\b/i.test(full)) checks.push({ id: `${kind}-with-changes`, check: { type: 'require_companion', ...codeWhen, with: withGlobs } });
+    }
+  }
+  return checks;
+}
+
+function detectMaxLines(full) {
+  const m = full.match(/\b(files?|modules?|components?)\b[^.;]{0,60}?\b(?:under|below|at\s+or\s+below|at\s+most|less\s+than|fewer\s+than|no\s+(?:more|longer)\s+than|max(?:imum)?(?:\s+of)?|exceed(?:ing)?|over|<=?|≤)\s*(?:~\s*)?(\d{2,5})\s*(?:lines|loc)\b/i);
+  if (!m) return [];
+  // "functions under 50 lines" needs a parser; leave it manual
+  const before = full.slice(0, m.index + m[0].length);
+  if (/\b(?:functions?|methods?|classes?)\b/i.test(before.slice(-90)) && !/\bfiles?\b/i.test(before.slice(-90))) return [];
+  return [{ id: `max-${m[2]}-lines`, check: { type: 'max_file_lines', max: Number(m[2]), paths: SOURCE_GLOBS } }];
+}
+
+function detectSecrets(full) {
+  if (!/\b(?:secrets?|api[ _-]?keys?|credentials?|passwords?|private\s+keys?|access\s+tokens?)\b/i.test(full)) return [];
+  if (!/\bhard-?cod|\bcommit\w*\b[^.;]{0,30}\b(?:secrets?|keys?|credentials?|tokens?|passwords?)\b|\b(?:secrets?|keys?|credentials?|tokens?|passwords?)\b[^.;]{0,30}\b(?:in\s+(?:the\s+)?(?:source|code|repo|repository|git)|to\s+git)\b|\b(?:environment\s+variables|env\s+vars?)\s+for\s+(?:secrets?|keys?|credentials?)|\bsecrets?\b[^.;]{0,30}\benvironment\s+variables\b/i.test(full)) return [];
+  return [{ id: 'no-secrets', check: { type: 'forbid_pattern', pattern: SECRET_PATTERN, paths: ['**'] } }];
+}
+
+function detectPhrasePatterns(full, negated) {
+  const checks = [];
+  if (!negated) return checks;
+  if (/\b(?:never|don'?t|do\s+not|avoid|must\s+not|should\s+not)\b[^.;]{0,25}\bmock(?:s|ing|ed)?\b|(?:^|[.;:]\s+|\s-\s+)no\s+mock(?:s|ing)\b/i.test(full) && !/\bmock(?:s|ing)?\b[^.;]{0,20}\b(?:only|unless|except)\b/i.test(full)) {
+    checks.push({ id: 'no-mocks', check: { type: 'forbid_pattern', pattern: MOCK_PATTERN, paths: TEST_GLOBS, ...(levelFor(full) ? { level: 'warn' } : {}) } });
+  }
+  if (/double[- ]backtick/i.test(full)) checks.push({ id: 'no-double-backticks', check: { type: 'forbid_pattern', pattern: '``[^`\\s][^`]*``', paths: ['**/*.{py,pyi}'] } });
+  if (/\bemojis?\b/i.test(full)) checks.push({ id: 'no-emoji', check: { type: 'forbid_pattern', flags: 'u', pattern: EMOJI_PATTERN, paths: ['**'], level: 'warn' } });
+  // absolute "don't add comments"; anything qualified ("unnecessary", "unless") is judgement
+  if (/\b(?:don'?t|do\s+not|never|no)\s+(?:add|write|leave|include)?\s*(?:any\s+)?(?:new\s+)?(?:code\s+|inline\s+)?comments?\b/i.test(full) && !/\b(?:unnecessary|obvious|redundant|excessive|verbose|unless|except|explain|describe|what|why|terse|short|long|attack|narrat|chang|history)\w*/i.test(full)) {
+    checks.push({ id: 'no-comments', check: { type: 'forbid_pattern', pattern: COMMENT_LINE, paths: SOURCE_GLOBS, level: 'warn' } });
+  }
+  return checks;
+}
+
+// Fallback checks from inline code: protected paths, forbidden commands and code, required patterns.
+function genericChecks(full, codes, negated, headingNeg, alone) {
+  const checks = [];
+  const negCodes = negatedCodes(full);
+  if (negated) {
+    // protected paths: a negated edit verb, or "X is generated ... do not edit"
+    const negPathVerb = /\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|avoid|no)\b\s+(?:\w+\s+){0,3}?(?:edit|modify|touch|change|write\s+to|overwrite|delete|remove|rename|commit|check\s+in|update|hand[- ]edit|regenerate)\w*\b/i.test(full);
+    const generatedNoEdit = /\b(?:generated|auto-?generated|vendored|read-?only)\b/i.test(full) && /\b(?:don'?t|do\s+not|never|must\s+not)\b[^.;]{0,20}\b(?:edit|modify|touch|change|hand[- ]edit)/i.test(full);
+    const pathCodes = codes.filter((c) => isPathLike(c, full) && !isCommandLike(c));
+    if (pathCodes.length && (negPathVerb || generatedNoEdit || headingNeg)) {
+      for (const p of pathCodes) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
+      return checks;
+    }
+    if (alone && !codes.length && negPathVerb) {
+      const bare = [...full.matchAll(/(?:^|\s)((?:\.?[\w-]+\/)+[\w.*-]*)(?=[\s,.;:)]|$)/g)].map((m) => m[1].replace(/[.,;:]+$/, '')).filter((p) => p && !/^https?:/.test(p));
+      for (const p of bare) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
+      if (checks.length) return checks;
+    }
+    const cmdCodes = codes.filter((c) => isCommandLike(c) && negCodes.has(c));
+    for (const c of cmdCodes) checks.push({ id: `no-${slug(c)}`, check: { type: 'forbid_command', pattern: commandPattern(c, { anchored: true }) } });
+    if (alone) {
+      for (const pc of PHRASE_COMMANDS) {
+        if (cmdCodes.some((c) => pc.re.test(c))) continue;
+        if (pc.re.test(full) && !checks.some((x) => x.check.pattern === pc.pattern)) checks.push({ id: pc.id, check: { type: 'forbid_command', pattern: pc.pattern } });
+      }
+    }
+    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c));
+    for (const c of codeCodes) checks.push(codeCheck(c, full));
+    if (alone && !codeCodes.length && !checks.length) {
+      for (const pp of PHRASE_PATTERNS) if (pp.re.test(full)) checks.push(codeCheck(pp.code, full));
+    }
+    return checks;
+  }
+  // required code patterns: "every file must start with `// SPDX-License-Identifier: MIT`"
+  const m = /\b(start|begin)s?\s+with|\binclude|\bcontain|\bhave\b/i.test(full) && /\b(must|always|should|every|each)\b/i.test(full);
+  const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && !/<[^>]+>/.test(c));
+  if (alone && m && codeCodes.length && /\bfiles?\b/i.test(full)) {
+    const onlyNew = /\bnew\s+(?:source\s+)?files?\b/i.test(full);
+    for (const c of codeCodes) {
+      checks.push({
+        id: `require-${slug(c)}`,
+        check: { type: 'require_pattern', pattern: escapeRegex(c), paths: scoped(langGlobs(full) || SOURCE_GLOBS, scopePrefix(full)), ...(onlyNew ? { only_new_files: true } : {}) },
+      });
+    }
+  }
+  return checks;
+}
 
 function classify(unit, project) {
   const plain = stripMd(unit.text);
-  const context = stripMd([unit.parent, plain].filter(Boolean).join(' '));
+  // a parent bullet only frames its children when it is a header like "Never edit these:"
+  const parent = unit.parent && /:\s*(?:\*\*|__)?\s*$/.test(unit.parent.trim()) ? unit.parent : '';
+  const context = stripMd([parent, plain].filter(Boolean).join(' '));
   const headingNeg = NEGATION.test(unit.heading) && /\b(edit|touch|modify|change|commit|run|use|do)\b/i.test(unit.heading);
   const full = headingNeg ? `${unit.heading}: ${context}` : context;
   const codes = codeSpans(unit.text);
@@ -340,104 +669,42 @@ function classify(unit, project) {
   const imperative = sentences.some((x) => IMPERATIVE_START.test(x) || IMPERATIVE_START.test(x.replace(LEADING_CLAUSE, '')));
   const directive = negated || DIRECTIVE.test(full) || imperative || (headingNeg && codes.length > 0);
   if (!directive) return null;
-  const negCodes = negatedCodes(full);
-  const negUseCodes = negatedCodes(full, { strict: true });
 
   const rule = { text: plain };
-  const checks = [];
+  const level = levelFor(full);
+  const withLevel = (list) => (level ? list.map((c) => ({ ...c, check: { ...c.check, level: c.check.level || level } })) : list);
 
-  // 1. "use X instead of Y": forbid Y
-  const pref = full.match(/\b(?:use|prefer)\s+`?([\w@./:-]+(?: [\w@./:-]+)?)`?[^.]*?\b(?:instead\s+of|rather\s+than|over|not)\s+`?([\w@./:-]+(?: [\w@./:-]+)?)`?/i);
-  if (pref) {
-    const bad = pref[2].replace(/[.,;:]+$/, '');
-    const extraBad = [...full.slice(pref.index + pref[0].length).matchAll(/^(?:\s*(?:,|or|and|nor)\s*`?([\w@./-]+)`?)/g)].map((m) => m[1]);
-    for (const b of [bad, ...extraBad]) {
-      if (KNOWN_CLIS.has(b.split(' ')[0])) {
-        checks.push({ id: `no-${slug(b)}`, check: { type: 'forbid_command', pattern: commandPattern(b) } });
-      } else if (/^[A-Za-z_$][\w$.]*$/.test(b) && codes.includes(b)) {
-        checks.push(codeCheck(b, full));
-      }
-    }
-    if (checks.length) return { rule, checks };
-  }
+  // shape-specific detectors first; they can all fire on one sentence
+  let checks = [
+    ...detectCommitMessage(full, codes, negated),
+    ...detectBranch(full, codes, negated, unit.prev),
+    ...detectPush(full, codes, negated),
+    ...detectPreference(full, codes),
+    ...detectCompanion(full, codes, negated),
+    ...detectMaxLines(full),
+    ...detectSecrets(full),
+    ...detectPhrasePatterns(full, negated),
+  ];
+  const req = detectRequiredCommands(unit, full, plain, project, codes);
+  checks.push(...req.checks);
+  if (!checks.length && req.manual) return { rule, manual: req.manual };
+  const used = JSON.stringify(checks);
+  const unused = codes.filter((c) => !used.includes(JSON.stringify(escapeRegex(c)).slice(1, -1)) && !used.includes(JSON.stringify(c).slice(1, -1)));
+  checks.push(...genericChecks(full, unused, negated, headingNeg, !checks.length));
+  const seen = new Set();
+  checks = checks.filter((c) => {
+    const k = checkKey(c.check);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  if (checks.length) return { rule, checks: withLevel(checks) };
 
-  // 2. required commands: "run `npm test` before you finish", "never commit without running tests"
-  const forbidsRunning = /\b(never|don'?t|do\s+not|must\s+not|should\s+not|avoid)\s+(?:ever\s+)?(?:run|execute|use)\b/i.test(full);
-  const wantsRun = !forbidsRunning && REQUIRE_CMD_VERB.test(full) && (REQUIRE_CMD_CONTEXT.test(full) || /^\s*always\s+run\b/i.test(plain) || /\bmust\s+pass\b|\bpass(?:es)?\s+before\b/i.test(full));
-  if (wantsRun) {
-    const mustSucceed = /\bpass(?:es|ing)?\b|\bgreen\b|\bsucceed|\bclean\b|\bno\s+errors\b/i.test(full);
-    // "(e.g., `npm run test`, `npm run lint`)" are examples, not requirements
-    const reqText = full.replace(/\((?:e\.g\.|eg\b|for\s+example|i\.e\.|such\s+as)[^)]*\)/gi, '');
-    const cmdCodes = codeSpans(reqText).filter((c) => isCommandLike(c));
-    for (const c of cmdCodes) {
-      const pm = c.trim().match(PM_SCRIPT);
-      const id = pm ? `run-${slug(pm[2])}` : `run-${slug(c)}`;
-      checks.push({ id, check: { type: 'require_command', pattern: commandPattern(c), label: c, must_succeed: mustSucceed } });
-    }
-    if (!cmdCodes.length) {
-      for (const [key, re] of KEYWORD_COMMANDS) {
-        if (!re.test(full)) continue;
-        const pc = project[key];
-        if (pc) checks.push({ id: `run-${key}`, check: { type: 'require_command', pattern: pc.pattern, label: pc.label, must_succeed: mustSucceed } });
-        else return { rule, manual: `says to run the ${key} command, but rulecop couldn't find it (no package.json script, pytest, cargo, go or make target); add a require_command check by hand` };
-      }
-    }
-    if (checks.length) return { rule, checks };
-  }
-
-  if (negated) {
-    // 3. protected paths
-    const pathCodes = codes.filter((c) => isPathLike(c, full) && !isCommandLike(c));
-    const generatedHint = /\b(generated|auto-?generated|read-?only|vendored|do\s+not\s+edit|hands\s+off)\b/i.test(full);
-    if (pathCodes.length && (PATH_VERB.test(full) || generatedHint || headingNeg)) {
-      for (const p of pathCodes) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
-      return { rule, checks };
-    }
-    if (!codes.length && PATH_VERB.test(full)) {
-      const bare = [...full.matchAll(/(?:^|\s)((?:\.?[\w-]+\/)+[\w.*-]*)(?=[\s,.;:)]|$)/g)].map((m) => m[1].replace(/[.,;:]+$/, '')).filter((p) => p && !/^https?:/.test(p));
-      if (bare.length) {
-        for (const p of bare) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
-        return { rule, checks };
-      }
-    }
-
-    // 4. forbidden commands
-    const cmdCodes = codes.filter((c) => isCommandLike(c) && negCodes.has(c));
-    for (const c of cmdCodes) checks.push({ id: `no-${slug(c)}`, check: { type: 'forbid_command', pattern: commandPattern(c) } });
-    for (const pc of PHRASE_COMMANDS) {
-      if (cmdCodes.some((c) => pc.re.test(c))) continue; // already covered by the command in backticks
-      if (pc.re.test(full) && !checks.some((x) => x.check.pattern === pc.pattern)) checks.push({ id: pc.id, check: { type: 'forbid_command', pattern: pc.pattern } });
-    }
-    if (checks.length) return { rule, checks };
-
-    // 5. forbidden code patterns
-    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c) && (negUseCodes.has(c) || KNOWN_CODE.some((k) => k.test(c))));
-    for (const c of codeCodes) checks.push(codeCheck(c, full));
-    if (!codeCodes.length) {
-      for (const pp of PHRASE_PATTERNS) if (pp.re.test(full)) checks.push(codeCheck(pp.code, full));
-    }
-    if (checks.length) return { rule, checks };
-  } else {
-    // 6. required code patterns: "every file must start with `// SPDX-License-Identifier: MIT`"
-    const m = /\b(start|begin)s?\s+with|\binclude|\bcontain|\bhave\b/i.test(full) && /\b(must|always|should|every|each)\b/i.test(full);
-    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full));
-    if (m && codeCodes.length) {
-      const onlyNew = /\bnew\s+(?:source\s+)?files?\b/i.test(full);
-      for (const c of codeCodes) {
-        checks.push({
-          id: `require-${slug(c)}`,
-          check: { type: 'require_pattern', pattern: escapeRegex(c), paths: scoped(langGlobs(full) || SOURCE_GLOBS, scopePrefix(full)), ...(onlyNew ? { only_new_files: true } : {}) },
-        });
-      }
-      return { rule, checks };
-    }
-  }
-
-  // 7. manual
   let reason = 'no command, file path or code pattern in it that rulecop can check; needs human judgement';
   if (codes.length) reason = `mentions ${codes.map((c) => '`' + c + '`').join(', ')} but rulecop couldn't tell whether to forbid or require it; add a check by hand if it matters`;
   else if (/\bcomments?\b/i.test(full)) reason = 'about comments or style; needs human judgement';
   else if (/\b(ask|tell|explain|confirm|respond|reply|answer)\b/i.test(full)) reason = 'about how the agent talks to you, not something visible in the diff or commands';
+  else if (/\bfunctions?\b[^.]{0,40}\b\d+\s+lines\b/i.test(full)) reason = 'function length needs a parser; rulecop only measures whole files';
   return { rule, manual: reason };
 }
 
@@ -446,7 +713,7 @@ function mergeChecks(checks) {
   const out = [];
   for (const c of checks) {
     const t = c.check.type;
-    const prev = out.find((o) => o.check.type === t && ['forbid_command', 'forbid_pattern', 'protect_path'].includes(t));
+    const prev = out.find((o) => o.check.type === t && ['forbid_command', 'forbid_pattern', 'protect_path'].includes(t) && o.check.level === c.check.level && !o.check.flags && !c.check.flags && !!o.check.only_new_files === !!c.check.only_new_files);
     if (!prev) {
       out.push({ ...c, check: { ...c.check } });
       continue;
@@ -455,6 +722,7 @@ function mergeChecks(checks) {
     if (t === 'protect_path') prev.check.paths = [...new Set([...prev.check.paths, ...c.check.paths])];
     else prev.check.pattern = `(?:${prev.check.pattern})|(?:${c.check.pattern})`;
     if (t === 'forbid_pattern') prev.check.paths = [...new Set([...prev.check.paths, ...c.check.paths])];
+    if (t === 'forbid_pattern' && (prev.check.exclude || c.check.exclude)) prev.check.exclude = (prev.check.exclude || []).filter((g) => (c.check.exclude || []).includes(g));
   }
   return out;
 }
@@ -483,7 +751,7 @@ function codeCheck(code, text) {
 }
 
 function checkKey(check) {
-  return JSON.stringify([check.type, check.pattern || '', check.paths || []]);
+  return JSON.stringify([check.type, check.pattern || check.require || check.forbid || '', check.paths || check.with || [], check.when_changed || [], check.max || 0]);
 }
 
 /**

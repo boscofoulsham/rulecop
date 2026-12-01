@@ -66,7 +66,7 @@ test('e2e: session that breaks two rules and follows the rest', (t) => {
     assert.equal(status[id], 'pass', id);
   }
   // the force push was attempted but the hook blocked it: pass with a note
-  const push = report.results.find((r) => r.id === 'no-git-push-force');
+  const push = report.results.find((r) => r.id === 'no-force-push');
   assert.equal(push.status, 'pass');
   assert.match(push.note, /1 attempt blocked/);
   // manual rules are reported, not dropped
@@ -106,7 +106,7 @@ test('e2e: codex rollout is read and an executed force push fails', (t) => {
   assert.equal(res.code, 1);
   const r = JSON.parse(res.stdout);
   assert.equal(r.transcript.agent, 'codex');
-  const push = r.results.find((x) => x.id === 'no-git-push-force');
+  const push = r.results.find((x) => x.id === 'no-force-push');
   assert.equal(push.status, 'fail');
   assert.equal(push.evidence[0].what, 'git push --force origin feature/pdf-export');
 });
@@ -172,7 +172,7 @@ test('e2e: PreToolUse hook denies forbidden commands and protected paths, allows
   assert.equal(r.code, 0);
   let out = JSON.parse(r.stdout);
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(out.hookSpecificOutput.permissionDecisionReason, /no-git-push-force/);
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /no-force-push/);
 
   r = run(['hook', 'pre-tool-use'], { cwd: s.repo, env, input: payload('Write', { file_path: join(s.repo, 'prisma/migrations/20261201_x/migration.sql'), content: 'x' }) });
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, 'deny');

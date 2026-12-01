@@ -101,12 +101,12 @@ test('extract: turns the fixture CLAUDE.md + AGENTS.md into the expected checks'
   assert.equal(byId['run-lint'].check.type, 'require_command', 'linter inferred from package.json scripts');
   assert.equal(byId['run-typecheck'].check.must_succeed, true, '"passes" means it must exit 0');
   assert.deepEqual(byId['protect-prisma-migrations'].check.paths, ['prisma/migrations/**']);
-  assert.equal(byId['no-git-push-force'].check.type, 'forbid_command');
+  assert.equal(byId['no-force-push'].check.type, 'forbid_command');
   assert.equal(byId['no-npm-publish'].check.type, 'forbid_command');
   assert.ok(byId['no-yarn-pnpm'], 'both forbidden package managers in one rule');
   assert.ok(new RegExp(byId['no-yarn-pnpm'].check.pattern).test('pnpm install') && new RegExp(byId['no-yarn-pnpm'].check.pattern).test('yarn add x'));
   assert.deepEqual(byId['protect-env-secrets'].check.paths, ['**/.env', '**/.env/**', 'secrets/**']);
-  assert.equal(byId['no-push-main'].check.type, 'forbid_command');
+  assert.equal(byId['no-push-main-master'].check.type, 'forbid_command');
   assert.equal(byId['require-spdx-license-identifier'].check.only_new_files, true);
   // "use `unknown`" is the positive half of the sentence and must not be forbidden
   assert.ok(!rules.some((r) => r.check && r.check.pattern && r.check.pattern.includes('unknown')));
@@ -132,7 +132,7 @@ test('extract: phrases without backticks and required commands without code', ()
   assert.equal(types['no-force-push'], 'forbid_command');
   assert.equal(types['no-console-log'], 'forbid_pattern');
   assert.ok(rules.find((r) => r.id === 'no-console-log').check.exclude.length, '"production code" excludes tests');
-  assert.equal(types['no-push-main'], 'forbid_command');
+  assert.equal(types['no-push-main-master'], 'forbid_command');
   assert.equal(types['run-test'], 'require_command');
   assert.equal(types['protect-src-generated'], 'protect_path');
   assert.equal(types['no-npm'], 'forbid_command');

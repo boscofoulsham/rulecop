@@ -1,6 +1,7 @@
 import { relative, isAbsolute } from 'node:path';
 import { matchesAny, normalizePath } from './glob.js';
-import { readWorkingFile } from './git.js';
+import { readWorkingFile, readBaseFile } from './git.js';
+import { commitMessagesFromCommand } from './shell.js';
 
 // A tool call that never ran: refused by a hook (ours or another) or by the user.
 // Claude Code puts the hook's reason / the refusal into the tool_result with is_error: true
@@ -123,23 +124,51 @@ function forbidCommand(rule, ctx) {
   return evidence.length ? fail(rule, evidence, note) : pass(rule, note || 'not run in session');
 }
 
+// Files changed in the diff plus files the agent edited in the session (repo-relative).
+function changedPaths(ctx) {
+  const set = new Set(ctx.diff.files.map((f) => f.path));
+  if (ctx.transcript) {
+    for (const ev of ctx.transcript.events) {
+      if (ev.kind === 'edit' && !notExecuted(ev) && !(ev.result && ev.result.isError)) set.add(toRepoPath(ev.path, ctx.root));
+    }
+  }
+  return [...set];
+}
+
 function requireCommand(rule, ctx) {
+  const { check } = rule;
+  if (check.whenChanged && check.whenChanged.length) {
+    const hits = changedPaths(ctx).filter((p) => matchesAny(p, check.whenChanged));
+    if (!hits.length) return pass(rule, `not needed: nothing changed matches ${check.whenChanged.join(', ')}`);
+  }
   if (!ctx.transcript) return skip(rule, 'no agent session found (pass --transcript)');
   const events = ctx.transcript.events;
+  const label = check.label || check.pattern;
+  const isEdit = (ev) => ev.kind === 'edit' && !notExecuted(ev) && !(ev.result && ev.result.isError);
+  const matches = (ev) => {
+    if (ev.kind !== 'command' || notExecuted(ev)) return false;
+    check.regex.lastIndex = 0;
+    return check.regex.test(ev.command);
+  };
+  if (check.beforeFirstEdit) {
+    const first = events.findIndex(isEdit);
+    if (first === -1) return pass(rule, 'agent made no file edits in the session');
+    const ran = events.slice(0, first).find(matches);
+    if (ran) return pass(rule, `ran \`${oneLine(ran.command, 60)}\`${time(ran.ts)} before the first edit`);
+    const e = events[first];
+    return fail(rule, [{ where: `first edit: ${toRepoPath(e.path, ctx.root)} (${e.tool}${time(e.ts)})`, what: `\`${label}\` was not run before it` }]);
+  }
   let lastEdit = -1;
   events.forEach((ev, i) => {
-    if (ev.kind === 'edit' && !notExecuted(ev) && !(ev.result && ev.result.isError)) lastEdit = i;
+    if (isEdit(ev)) lastEdit = i;
   });
   if (lastEdit === -1) return pass(rule, 'agent made no file edits in the session');
   const edit = events[lastEdit];
-  const label = rule.check.label || rule.check.pattern;
   let ranButFailed = null;
   for (let i = lastEdit + 1; i < events.length; i++) {
     const ev = events[i];
-    if (ev.kind !== 'command' || notExecuted(ev)) continue;
-    rule.check.regex.lastIndex = 0;
-    if (!rule.check.regex.test(ev.command)) continue;
-    if (rule.check.mustSucceed && ev.result && ev.result.isError) {
+    if (!matches(ev)) continue;
+    if (check.mustSucceed && ev.result && ev.result.isError) {
       ranButFailed = ev;
       continue;
     }
@@ -152,12 +181,84 @@ function requireCommand(rule, ctx) {
   return fail(rule, [{ where: editWhere, what: `\`${label}\` was not run after it` }]);
 }
 
+function requireCompanion(rule, ctx) {
+  const { check } = rule;
+  const changed = changedPaths(ctx);
+  const triggers = changed.filter((p) => matchesAny(p, check.when) && !(check.whenExclude.length && matchesAny(p, check.whenExclude)));
+  if (!triggers.length) return pass(rule, 'no changed files that need a companion change');
+  const companions = changed.filter((p) => matchesAny(p, check.with));
+  if (companions.length) return pass(rule, `${companions[0]}${companions.length > 1 ? ` and ${companions.length - 1} more` : ''} changed too`);
+  return fail(rule, [{ where: triggers.slice(0, 3).join(', ') + (triggers.length > 3 ? ` +${triggers.length - 3}` : ''), what: `changed, but nothing matching ${check.with.join(', ')} did` }]);
+}
+
+function maxFileLines(rule, ctx) {
+  const { check } = rule;
+  const evidence = [];
+  let scanned = 0;
+  for (const f of ctx.diff.files) {
+    if (f.binary || f.status === 'deleted' || !fileInScope(f.path, check)) continue;
+    const content = readWorkingFile(ctx.root, f.path);
+    if (content == null) continue;
+    scanned += 1;
+    const n = content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
+    if (n <= check.max) continue;
+    // a file that was already over the limit only fails if it grew
+    const before = f.status === 'added' ? null : readBaseFile(ctx.root, ctx.diff.baseRef, f.oldPath || f.path);
+    const was = before == null ? 0 : before.split('\n').length - (before.endsWith('\n') ? 1 : 0);
+    if (was > check.max && n <= was) continue;
+    evidence.push({ where: f.path, what: `${n} lines (limit ${check.max}${was > check.max ? `, was ${was}` : ''})` });
+  }
+  if (evidence.length) return fail(rule, evidence);
+  return pass(rule, scanned ? `${scanned} changed file${scanned === 1 ? '' : 's'} within ${check.max} lines` : 'no matching changed files');
+}
+
+function commitMessage(rule, ctx) {
+  const { check } = rule;
+  const msgs = [];
+  for (const c of ctx.diff.commits || []) msgs.push({ where: `commit ${c.sha}`, message: c.message });
+  if (ctx.transcript) {
+    for (const ev of ctx.transcript.events) {
+      if (ev.kind !== 'command' || notExecuted(ev) || (ev.result && ev.result.isError)) continue;
+      for (const m of commitMessagesFromCommand(ev.command)) msgs.push({ where: `git commit${time(ev.ts)}`, message: m });
+    }
+  }
+  if (!msgs.length) {
+    if (!ctx.transcript && !(ctx.diff.commits || []).length) return skip(rule, 'no commits to check (use --last-commit, --base or a session)');
+    return pass(rule, 'no commits made');
+  }
+  const evidence = [];
+  for (const m of msgs) {
+    const text = check.scope === 'subject' ? m.message.split('\n')[0] : m.message;
+    if (check.forbid) {
+      check.forbid.lastIndex = 0;
+      const hit = text.match(check.forbid);
+      if (hit) evidence.push({ where: m.where, what: `has "${oneLine(hit[0], 60)}": ${oneLine(m.message.split('\n')[0], 60)}` });
+    }
+    if (check.require) {
+      check.require.lastIndex = 0;
+      if (!check.require.test(text)) evidence.push({ where: m.where, what: `doesn't match /${check.pattern}/: ${oneLine(m.message.split('\n')[0], 60)}` });
+    }
+  }
+  if (evidence.length) return fail(rule, evidence);
+  return pass(rule, `${msgs.length} commit message${msgs.length === 1 ? '' : 's'} checked`);
+}
+
+function judge(rule, ctx) {
+  if (!ctx.judge) return skip(rule, 'judge rule: needs --llm to run');
+  const r = ctx.judge(rule);
+  if (!r) return skip(rule, 'judge could not decide');
+  if (r.verdict === 'pass') return pass(rule, r.reason);
+  if (r.verdict === 'fail') return fail(rule, [{ where: r.quote ? `"${oneLine(r.quote, 80)}"` : 'session', what: r.reason }]);
+  return skip(rule, `judge unsure: ${r.reason}`);
+}
+
 function protectPath(rule, ctx) {
   const { check } = rule;
   const evidence = [];
   const seen = new Set();
   let blocked = 0;
   for (const f of ctx.diff.files) {
+    if (check.onlyNewFiles && f.status !== 'added') continue;
     if (matchesAny(f.path, check.paths)) {
       seen.add(f.path);
       evidence.push({ where: f.path, what: `${f.status} (${ctx.diff.label})` });
@@ -166,8 +267,10 @@ function protectPath(rule, ctx) {
   if (ctx.transcript) {
     for (const ev of ctx.transcript.events) {
       if (ev.kind !== 'edit') continue;
+      if (check.onlyNewFiles && ev.tool !== 'Write' && ev.tool !== 'write_file') continue;
       const path = toRepoPath(ev.path, ctx.root);
       if (!matchesAny(path, check.paths)) continue;
+      if (check.onlyNewFiles && ctx.diff.files.some((f) => f.path === path && f.status !== 'added')) continue;
       if (notExecuted(ev)) {
         if (blockedByRulecop(ev)) blocked += 1;
         continue;
@@ -187,25 +290,32 @@ const EVALUATORS = {
   forbid_command: forbidCommand,
   require_command: requireCommand,
   protect_path: protectPath,
+  require_companion: requireCompanion,
+  max_file_lines: maxFileLines,
+  commit_message: commitMessage,
+  judge,
 };
 
 /** ctx: { root, diff: { label, files }, transcript: { path, agent, events } | null } */
 export function evaluate(config, ctx) {
   return config.rules.map((rule) => {
     if (rule.manual) return { rule, status: 'manual', evidence: [], note: rule.manual };
-    return EVALUATORS[rule.check.type](rule, ctx);
+    const r = EVALUATORS[rule.check.type](rule, ctx);
+    // warn-level rules (soft wording like "prefer") never fail the run
+    if (r.status === 'fail' && rule.check.level === 'warn') r.status = 'warn';
+    return r;
   });
 }
 
 export function summarize(results) {
-  const s = { pass: 0, fail: 0, skip: 0, manual: 0 };
+  const s = { pass: 0, fail: 0, warn: 0, skip: 0, manual: 0 };
   for (const r of results) s[r.status] += 1;
   return s;
 }
 
 // Checks the agent can still fix in the same turn. A forbidden command that already ran can't be undone.
 export function fixable(result) {
-  return result.status === 'fail' && result.rule.check && result.rule.check.type !== 'forbid_command';
+  return result.status === 'fail' && result.rule.check && !['forbid_command', 'commit_message', 'judge'].includes(result.rule.check.type);
 }
 
 // ---- single tool call checks, used by the PreToolUse hook --------------------

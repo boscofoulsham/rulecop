@@ -3,7 +3,17 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 
 export const CONFIG_NAME = '.rulecop.yml';
-export const CHECK_TYPES = ['forbid_pattern', 'require_pattern', 'forbid_command', 'require_command', 'protect_path'];
+export const CHECK_TYPES = [
+  'forbid_pattern',
+  'require_pattern',
+  'forbid_command',
+  'require_command',
+  'protect_path',
+  'require_companion',
+  'max_file_lines',
+  'commit_message',
+  'judge',
+];
 
 export class ConfigError extends Error {}
 
@@ -32,7 +42,7 @@ export function normalizeConfig(raw, file = CONFIG_NAME) {
     const id = String(r.id || `rule-${i + 1}`);
     if (ids.has(id)) throw new ConfigError(`${where}: duplicate id "${id}"`);
     ids.add(id);
-    const rule = { id, text: r.rule ? String(r.rule) : id, source: r.source ? String(r.source) : null };
+    const rule = { id, text: r.rule ? String(r.rule) : id, source: r.source ? String(r.source) : null, proposedBy: r.proposed_by ? String(r.proposed_by) : null };
     if (r.manual !== undefined && r.manual !== null && r.manual !== false) {
       out.push({ ...rule, manual: String(r.manual === true ? 'marked manual' : r.manual) });
       return;
@@ -42,10 +52,32 @@ export function normalizeConfig(raw, file = CONFIG_NAME) {
     if (!CHECK_TYPES.includes(c.type)) {
       throw new ConfigError(`${where}: check.type must be one of ${CHECK_TYPES.join(', ')} (got ${JSON.stringify(c.type)})`);
     }
-    const check = { type: c.type };
+    const check = { type: c.type, level: c.level === 'warn' ? 'warn' : 'error' };
+    if (c.level && !['warn', 'error'].includes(c.level)) throw new ConfigError(`${where}: level must be warn or error`);
     if (c.type === 'protect_path') {
       check.paths = asList(c.paths);
       if (!check.paths.length) throw new ConfigError(`${where}: protect_path needs "paths"`);
+      check.onlyNewFiles = c.only_new_files === true;
+    } else if (c.type === 'require_companion') {
+      check.when = asList(c.when);
+      check.whenExclude = asList(c.when_exclude);
+      check.with = asList(c.with);
+      if (!check.when.length || !check.with.length) throw new ConfigError(`${where}: require_companion needs "when" and "with"`);
+    } else if (c.type === 'max_file_lines') {
+      check.max = Number(c.max);
+      if (!Number.isInteger(check.max) || check.max < 1) throw new ConfigError(`${where}: max_file_lines needs a positive whole "max"`);
+      check.paths = asList(c.paths);
+      if (!check.paths.length) check.paths = ['**'];
+      check.exclude = asList(c.exclude);
+    } else if (c.type === 'commit_message') {
+      if (!c.forbid && !c.require) throw new ConfigError(`${where}: commit_message needs "forbid" or "require"`);
+      check.scope = c.scope === 'subject' ? 'subject' : 'message';
+      check.flags = c.flags ? String(c.flags) : '';
+      if (c.forbid) check.forbid = compile(String(c.forbid), check.flags, where);
+      if (c.require) check.require = compile(String(c.require), check.flags, where);
+      check.pattern = String(c.forbid || c.require);
+    } else if (c.type === 'judge') {
+      check.question = c.question ? String(c.question) : rule.text;
     } else {
       if (!c.pattern) throw new ConfigError(`${where}: ${c.type} needs "pattern"`);
       check.pattern = String(c.pattern);
@@ -61,6 +93,8 @@ export function normalizeConfig(raw, file = CONFIG_NAME) {
     if (c.type === 'require_command') {
       check.mustSucceed = c.must_succeed === true;
       check.label = c.label ? String(c.label) : check.pattern;
+      check.whenChanged = asList(c.when_changed);
+      check.beforeFirstEdit = c.before_first_edit === true;
     }
     out.push({ ...rule, check });
   });
