@@ -97,15 +97,15 @@ test('extract: turns the fixture CLAUDE.md + AGENTS.md into the expected checks'
   assert.equal(byId['no-any'].source, 'CLAUDE.md:19, AGENTS.md:12', 'duplicate rule across files is merged');
   assert.equal(byId['no-console-log'].check.type, 'forbid_pattern');
   assert.deepEqual(byId['no-console-log'].check.paths, ['src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,vue,svelte}'], '"in src/" scopes the check');
-  assert.equal(byId['run-npm-test'].check.type, 'require_command');
+  assert.equal(byId['run-test'].check.type, 'require_command');
   assert.equal(byId['run-lint'].check.type, 'require_command', 'linter inferred from package.json scripts');
-  assert.equal(byId['run-npm-run-typecheck'].check.must_succeed, true, '"passes" means it must exit 0');
+  assert.equal(byId['run-typecheck'].check.must_succeed, true, '"passes" means it must exit 0');
   assert.deepEqual(byId['protect-prisma-migrations'].check.paths, ['prisma/migrations/**']);
   assert.equal(byId['no-git-push-force'].check.type, 'forbid_command');
   assert.equal(byId['no-npm-publish'].check.type, 'forbid_command');
   assert.ok(byId['no-yarn'] && byId['no-pnpm'], 'both forbidden package managers');
   assert.equal(byId['no-push-main'].check.type, 'forbid_command');
-  assert.equal(byId['require-spdx-license-identifier-mit'].check.only_new_files, true);
+  assert.equal(byId['require-spdx-license-identifier'].check.only_new_files, true);
   // "use `unknown`" is the positive half of the sentence and must not be forbidden
   assert.ok(!rules.some((r) => r.check && r.check.pattern && r.check.pattern.includes('unknown')));
   // every directive is accounted for: either a check or manual with a reason

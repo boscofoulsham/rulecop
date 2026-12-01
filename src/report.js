@@ -28,7 +28,7 @@ export function textReport(results, meta, stream = process.stdout) {
   const checked = results.filter((r) => r.status !== 'manual');
   const order = { fail: 0, skip: 1, pass: 2 };
   checked.sort((a, b) => order[a.status] - order[b.status]);
-  const idWidth = Math.min(28, Math.max(8, ...checked.map((r) => r.rule.id.length)));
+  const idWidth = Math.min(32, Math.max(8, ...checked.map((r) => r.rule.id.length)));
   for (const r of checked) {
     const head = `${color[r.status](LABEL[r.status].padEnd(4))}  ${r.rule.id.padEnd(idWidth)}  ${truncate(r.rule.text, 60)}`;
     lines.push(head + (r.rule.source ? c.dim(`  (${r.rule.source})`) : ''));

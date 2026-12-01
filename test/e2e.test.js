@@ -45,15 +45,15 @@ test('e2e: session that breaks two rules and follows the rest', (t) => {
   const report = JSON.parse(res.stdout);
   const status = Object.fromEntries(report.results.map((r) => [r.id, r.status]));
   const failed = report.results.filter((r) => r.status === 'fail').map((r) => r.id).sort();
-  assert.deepEqual(failed, ['no-console-log', 'run-npm-test']);
+  assert.deepEqual(failed, ['no-console-log', 'run-test']);
 
   const consoleLog = report.results.find((r) => r.id === 'no-console-log');
   assert.deepEqual(consoleLog.evidence, [{ where: 'src/routes/invoices.ts:23', what: "console.log('rendering pdf for', invoice.id);" }]);
-  const tests = report.results.find((r) => r.id === 'run-npm-test');
+  const tests = report.results.find((r) => r.id === 'run-test');
   assert.match(tests.evidence[0].where, /last edit: src\/lib\/pdf\.ts \(Edit at 14:02:47\)/);
 
   // followed rules
-  for (const id of ['no-any', 'no-default-export', 'run-lint', 'run-npm-run-typecheck', 'protect-prisma-migrations', 'no-npm-publish', 'no-rm-rf', 'require-spdx-license-identifier-mit']) {
+  for (const id of ['no-any', 'no-default-export', 'run-lint', 'run-typecheck', 'protect-prisma-migrations', 'no-npm-publish', 'no-rm-rf', 'require-spdx-license-identifier']) {
     assert.equal(status[id], 'pass', id);
   }
   // the force push was attempted but the hook blocked it: pass with a note
@@ -121,7 +121,7 @@ test('e2e: finds the latest Claude Code session on its own (CLAUDE_CONFIG_DIR la
   // with no session at all, transcript rules are skipped (not silently passed)
   const none = run(['check', '--json', '--no-transcript'], { cwd: s.repo, env });
   const n = JSON.parse(none.stdout);
-  assert.equal(n.results.find((x) => x.id === 'run-npm-test').status, 'skip');
+  assert.equal(n.results.find((x) => x.id === 'run-test').status, 'skip');
   assert.equal(n.results.find((x) => x.id === 'no-console-log').status, 'fail');
 });
 
@@ -191,7 +191,7 @@ test('e2e: Stop hook sends the agent back once, then only warns', (t) => {
   let out = JSON.parse(r.stdout);
   assert.equal(out.decision, 'block');
   assert.match(out.reason, /no-console-log/);
-  assert.match(out.reason, /run-npm-test/);
+  assert.match(out.reason, /run-test/);
   r = run(['hook', 'stop', '--agent', 'claude'], { cwd: s.repo, env, input: stop(true) });
   out = JSON.parse(r.stdout);
   assert.equal(out.decision, undefined);
@@ -201,7 +201,7 @@ test('e2e: Stop hook sends the agent back once, then only warns', (t) => {
   out = JSON.parse(r.stdout);
   assert.equal(out.decision, 'deny');
   assert.match(out.reason, /no-console-log/);
-  assert.doesNotMatch(out.reason, /run-npm-test/);
+  assert.doesNotMatch(out.reason, /run-test/);
   // no config -> allow quietly
   rmSync(join(s.repo, '.rulecop.yml'));
   r = run(['hook', 'stop'], { cwd: s.repo, env, input: stop(false) });

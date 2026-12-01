@@ -104,7 +104,7 @@ function cmdInit(opts) {
     out(`read ${name}: ${s.rules} rule${s.rules === 1 ? '' : 's'}${s.duplicates ? ` (${s.duplicates} already covered)` : ''}\n`);
   }
   out(`wrote ${relative(process.cwd(), target) || CONFIG_NAME}: ${checks.length} check${checks.length === 1 ? '' : 's'}, ${manual.length} manual\n\n`);
-  const w = Math.min(26, Math.max(...rules.map((r) => r.id.length), 4));
+  const w = Math.min(32, Math.max(...rules.map((r) => r.id.length), 4));
   for (const r of checks) out(`  ${r.check.type.padEnd(15)}  ${r.id.padEnd(w)}  ${r.source}\n`);
   for (const r of manual) out(`  ${'manual'.padEnd(15)}  ${r.id.padEnd(w)}  ${r.source}\n`);
   if (skipped.length) {

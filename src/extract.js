@@ -70,7 +70,7 @@ const DIRECTIVE = /\b(always|never|must|should|make\s+sure|ensure|prefer|only|re
 const IMPERATIVE_START = /^(use|run|keep|write|add|put|prefer|avoid|never|always|don'?t|do\s+not|no|make|ensure|check|follow|leave|commit|name|place|import|call|return|test|lint|format|wrap|treat|ask|update|edit|create|delete|remove|push|publish|install|document|validate|log|handle|store|read|explain|describe|include|mention|summari[sz]e|list|show|tell|be|stay|think|plan|double-check|verify|review|match|mirror|reuse|stick|limit|split|group|sort|declare|define|throw|catch|annotate|type|comment|rebase|squash|branch|open|close|merge|pin|bump|tag|stop|only)\b/i;
 const LEADING_CLAUSE = /^(?:when|if|before|after|once|while|unless|whenever|for)\b[^,]{0,120},\s*/i;
 const PATH_VERB = /\b(edit|modify|touch|change|write\s+to|overwrite|delete|remove|rename|commit|check\s+in|update|regenerate\s+by\s+hand|hand[- ]edit)\b/i;
-const REQUIRE_CMD_CONTEXT = /\b(before|prior\s+to|until|unless|without|once\s+you|when\s+you(?:'re|\s+are)?\s+done|after\s+(?:every|each|any|making|changing|editing|you\s+(?:change|edit|modify)))\b/i;
+const REQUIRE_CMD_CONTEXT = /\b(before|prior\s+to|until|unless|without|once\s+you|when\s+you(?:'re|\s+are)?\s+done|at\s+the\s+(?:very\s+)?end|after\s+(?:every|each|any|making|changing|editing|you\s+(?:change|edit|modify)))\b/i;
 const REQUIRE_CMD_VERB = /\b(run(?:ning)?|execut(?:e|ing)|re-?run(?:ning)?|make\s+sure|ensure|verify|check|pass(?:es|ing)?)\b/i;
 
 function stripMd(s) {
@@ -90,14 +90,16 @@ export function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function slug(s, max = 40) {
-  const out = String(s)
+function slug(s, max = 24) {
+  let out = String(s)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, max)
-    .replace(/-+$/g, '');
-  return out || 'rule';
+    .replace(/^-+|-+$/g, '');
+  if (out.length > max) {
+    const cut = out.slice(0, max + 1);
+    out = cut.includes('-') ? cut.slice(0, cut.lastIndexOf('-')) : out.slice(0, max);
+  }
+  return out.replace(/-+$/g, '') || 'rule';
 }
 
 /** Split markdown into candidate rule units: list items and paragraph sentences. */
@@ -183,11 +185,28 @@ function isCommandLike(code) {
   return false;
 }
 
-// Clauses of a sentence, so "Never use `any`; use `unknown`" only forbids `any`.
-function negatedCodes(text) {
+// Clauses of a sentence, so "Never use `any`; use `unknown`" only forbids `any`, and
+// "Keep the `permissions:` block minimal, and never print tokens" forbids nothing.
+const PREDICATE_NEG = /\b(banned|forbidden|prohibited|not\s+allowed|not\s+permitted|off[- ]limits|deprecated)\b/i;
+const NON_USE_VERB = /\b(modify|modifying|mutate|mutating|change|changing|assign|assigning|reassign|override|overriding|rename|renaming|remove|removing|delete|deleting|set|setting|move|moving|skip|skipping|weaken|weakening|break|breaking)\b/i;
+
+function clauses(text) {
+  return text.split(/;|\.\s|\s[-–—]\s|,\s*(?:and\s+|but\s+|or\s+|so\s+)?(?=(?:use|prefer|instead|try|create|run|keep|never|don'?t|do\s+not|avoid)\b)|,\s*(?:and|but|so)\s+/i);
+}
+
+function negatedCodes(text, { strict = false } = {}) {
   const out = new Set();
-  for (const clause of text.split(/;|\.\s|\s[-–—]\s|,\s*(?:and\s+|but\s+)?(?=(?:use|prefer|instead|try|create|run)\b)/i)) {
-    if (NEGATION.test(clause)) for (const c of codeSpans(clause)) out.add(c);
+  for (const clause of clauses(text)) {
+    const neg = clause.match(NEGATION);
+    if (!neg) continue;
+    const predicate = PREDICATE_NEG.test(clause);
+    const negEnd = neg.index + neg[0].length;
+    for (const m of clause.matchAll(/`([^`]+)`/g)) {
+      const code = m[1].trim();
+      if (m.index < negEnd && !predicate) continue; // subject before "no ...": not what is forbidden
+      if (strict && m.index >= negEnd && NON_USE_VERB.test(clause.slice(negEnd, m.index))) continue;
+      out.add(code);
+    }
   }
   return out;
 }
@@ -317,10 +336,12 @@ function classify(unit, project) {
   const full = headingNeg ? `${unit.heading}: ${context}` : context;
   const codes = codeSpans(unit.text);
   const negated = NEGATION.test(full);
-  const directive =
-    negated || DIRECTIVE.test(full) || IMPERATIVE_START.test(plain) || IMPERATIVE_START.test(plain.replace(LEADING_CLAUSE, '')) || (headingNeg && codes.length > 0);
+  const sentences = plain.replace(/^[A-Z][\w /&()-]{0,40}:\s+/, '').split(/(?<=[.!?])\s+(?=[A-Z`])/);
+  const imperative = sentences.some((x) => IMPERATIVE_START.test(x) || IMPERATIVE_START.test(x.replace(LEADING_CLAUSE, '')));
+  const directive = negated || DIRECTIVE.test(full) || imperative || (headingNeg && codes.length > 0);
   if (!directive) return null;
   const negCodes = negatedCodes(full);
+  const negUseCodes = negatedCodes(full, { strict: true });
 
   const rule = { text: plain };
   const checks = [];
@@ -345,9 +366,13 @@ function classify(unit, project) {
   const wantsRun = !forbidsRunning && REQUIRE_CMD_VERB.test(full) && (REQUIRE_CMD_CONTEXT.test(full) || /^\s*always\s+run\b/i.test(plain) || /\bmust\s+pass\b|\bpass(?:es)?\s+before\b/i.test(full));
   if (wantsRun) {
     const mustSucceed = /\bpass(?:es|ing)?\b|\bgreen\b|\bsucceed|\bclean\b|\bno\s+errors\b/i.test(full);
-    const cmdCodes = codes.filter((c) => isCommandLike(c));
+    // "(e.g., `npm run test`, `npm run lint`)" are examples, not requirements
+    const reqText = full.replace(/\((?:e\.g\.|eg\b|for\s+example|i\.e\.|such\s+as)[^)]*\)/gi, '');
+    const cmdCodes = codeSpans(reqText).filter((c) => isCommandLike(c));
     for (const c of cmdCodes) {
-      checks.push({ id: `run-${slug(c)}`, check: { type: 'require_command', pattern: commandPattern(c), label: c, must_succeed: mustSucceed } });
+      const pm = c.trim().match(PM_SCRIPT);
+      const id = pm ? `run-${slug(pm[2])}` : `run-${slug(c)}`;
+      checks.push({ id, check: { type: 'require_command', pattern: commandPattern(c), label: c, must_succeed: mustSucceed } });
     }
     if (!cmdCodes.length) {
       for (const [key, re] of KEYWORD_COMMANDS) {
@@ -386,7 +411,7 @@ function classify(unit, project) {
     if (checks.length) return { rule, checks };
 
     // 5. forbidden code patterns
-    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c));
+    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c) && (negUseCodes.has(c) || KNOWN_CODE.some((k) => k.test(c))));
     for (const c of codeCodes) checks.push(codeCheck(c, full));
     if (!codeCodes.length) {
       for (const pp of PHRASE_PATTERNS) if (pp.re.test(full)) checks.push(codeCheck(pp.code, full));
@@ -480,7 +505,7 @@ export function extractRules(files, root = process.cwd()) {
           perFile[f.name].duplicates += 1;
           continue;
         }
-        const r = { id: uniqueId(slug(res.rule.text.split(/\s+/).slice(0, 6).join(' '))), rule: res.rule.text, source, manual: res.manual };
+        const r = { id: uniqueId(slug(res.rule.text.split(/\s+/).slice(0, 6).join(' '), 30)), rule: res.rule.text, source, manual: res.manual };
         manualByText.set(key, r);
         rules.push(r);
         continue;
