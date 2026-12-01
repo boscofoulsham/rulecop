@@ -117,6 +117,8 @@ test('llm: codex exec backend and RULECOP_LLM_CMD backend', (t) => {
 
 test('llm: no backend available gives a clear error, not a stack trace', (t) => {
   assert.throws(() => pickBackend('auto', { PATH: '' }), /needs one of: the claude or codex CLI/);
+  assert.throws(() => pickBackend('anthropic', { PATH: '' }), /needs ANTHROPIC_API_KEY/);
+  assert.throws(() => pickBackend('codex', { PATH: '' }), /needs the codex CLI on PATH/);
   const s = setup(t);
   const empty = join(s.base, 'empty-path');
   mkdirSync(empty);

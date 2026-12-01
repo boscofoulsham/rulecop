@@ -80,7 +80,8 @@ export function parseUnifiedDiff(text) {
 function untrackedFiles(root) {
   const out = git(root, ['ls-files', '--others', '--exclude-standard', '-z'], { allowFail: true }) || '';
   const files = [];
-  for (const p of out.split('\0').filter(Boolean)) {
+  // an untracked node_modules (repo without a .gitignore) is never the agent's work
+  for (const p of out.split('\0').filter((x) => x && !/(^|\/)node_modules\//.test(x))) {
     let content = '';
     try {
       content = readFileSync(join(root, p), 'utf8');

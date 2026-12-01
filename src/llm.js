@@ -35,6 +35,8 @@ export function onPath(bin, env = process.env) {
 export function pickBackend(requested = 'auto', env = process.env) {
   if (requested && requested !== 'auto') {
     if (!BACKENDS.includes(requested)) throw new LlmError(`--llm-backend must be one of ${BACKENDS.join(', ')}`);
+    const need = { cmd: env.RULECOP_LLM_CMD ? null : 'RULECOP_LLM_CMD to be set', claude: onPath('claude', env) ? null : 'the claude CLI on PATH', codex: onPath('codex', env) ? null : 'the codex CLI on PATH', anthropic: env.ANTHROPIC_API_KEY ? null : 'ANTHROPIC_API_KEY to be set', openai: env.OPENAI_API_KEY ? null : 'OPENAI_API_KEY to be set' }[requested];
+    if (need) throw new LlmError(`--llm-backend ${requested} needs ${need}`);
     return requested;
   }
   if (env.RULECOP_LLM_CMD) return 'cmd';
@@ -92,6 +94,14 @@ function run(cmd, args, input, env, opts = {}) {
   }
 }
 
+async function safeFetch(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    throw new LlmError(`could not reach ${new URL(url).host}: ${err.cause ? err.cause.message || err.cause.code : err.message}`);
+  }
+}
+
 /** Ask the backend for JSON matching `schema`. `instruction` is short; `data` can be long. */
 export async function llmJson({ backend, instruction, data, schema, env = process.env }) {
   if (backend === 'cmd') {
@@ -117,7 +127,7 @@ export async function llmJson({ backend, instruction, data, schema, env = proces
     }
   }
   if (backend === 'anthropic') {
-    const res = await fetch(env.RULECOP_ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
+    const res = await safeFetch(env.RULECOP_ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -137,7 +147,7 @@ export async function llmJson({ backend, instruction, data, schema, env = proces
     return parseJsonLoose(text);
   }
   if (backend === 'openai') {
-    const res = await fetch(env.RULECOP_OPENAI_URL || 'https://api.openai.com/v1/responses', {
+    const res = await safeFetch(env.RULECOP_OPENAI_URL || 'https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
       body: JSON.stringify({

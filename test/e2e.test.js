@@ -274,3 +274,14 @@ test('e2e: init refuses to overwrite without --force; bad config gives exit 2', 
   assert.match(bad.stderr, /bad regex/);
   assert.ok(existsSync(join(s.repo, '.rulecop.yml')));
 });
+
+test('e2e: an untracked node_modules is never scanned', (t) => {
+  const s = scenario(t);
+  const env = { HOME: s.home };
+  run(['init'], { cwd: s.repo, env });
+  rmSync(join(s.repo, '.gitignore'));
+  mkdirSync(join(s.repo, 'node_modules', 'dep'), { recursive: true });
+  writeFileSync(join(s.repo, 'node_modules', 'dep', 'index.d.ts'), 'export declare const x: any;\n');
+  const r = JSON.parse(run(['check', '--json', '--no-transcript'], { cwd: s.repo, env }).stdout);
+  assert.equal(r.results.find((x) => x.id === 'no-any').status, 'pass');
+});
