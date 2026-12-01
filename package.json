@@ -13,7 +13,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "corpus:fetch": "node scripts/corpus.js fetch",
+    "corpus:eval": "node scripts/corpus.js measure && node scripts/corpus.js eval"
   },
   "engines": {
     "node": ">=18.17"

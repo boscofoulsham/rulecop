@@ -1,0 +1,566 @@
+{
+  "fetched": "2026-12-01",
+  "note": "Public agent instruction files; content is not redistributed here.",
+  "files": [
+    {
+      "repo": "All-Hands-AI/OpenHands",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/All-Hands-AI/OpenHands/HEAD/AGENTS.md",
+      "sha256": "e0591bcd4c00c67cc2d75aa681ece95aaf510ad3312c7da02802fe49c3fe7fed",
+      "lines": 134
+    },
+    {
+      "repo": "BerriAI/litellm",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/BerriAI/litellm/HEAD/AGENTS.md",
+      "sha256": "86953d4b5b88fed6dc486ca433aa66751a56d6df5fe447194d6331c4471f4acc",
+      "lines": 148
+    },
+    {
+      "repo": "PostHog/posthog",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/PostHog/posthog/HEAD/AGENTS.md",
+      "sha256": "12573e4a2e9653ee6691d2aa589f271d084f1400b6983b4affad4e3131d4c4d4",
+      "lines": 271
+    },
+    {
+      "repo": "TanStack/query",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/TanStack/query/HEAD/AGENTS.md",
+      "sha256": "cebf30ed3426acd250d34126f01599f9831be66499710a631e2ded31250f8fe6",
+      "lines": 79
+    },
+    {
+      "repo": "TanStack/router",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/TanStack/router/HEAD/AGENTS.md",
+      "sha256": "809ee54e24e226e85ca3417a7a85d3c347f12c4649c5882b1728115640d5e927",
+      "lines": 42
+    },
+    {
+      "repo": "anthropics/anthropic-sdk-python",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/anthropics/anthropic-sdk-python/HEAD/CLAUDE.md",
+      "sha256": "410752be2f4c3e526e414f2f01b9dd546cbaa0efe548ac6a222c0ebe8a626b26",
+      "lines": 370
+    },
+    {
+      "repo": "anthropics/anthropic-sdk-typescript",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/anthropics/anthropic-sdk-typescript/HEAD/CLAUDE.md",
+      "sha256": "d68d0f1a9a42e561287261897dbd7416cf213626420dd0d3a606d371264c052f",
+      "lines": 345
+    },
+    {
+      "repo": "anthropics/claude-agent-sdk-python",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/anthropics/claude-agent-sdk-python/HEAD/CLAUDE.md",
+      "sha256": "0d60f3fcfc2edb7ec7f68606cf19049fa2a4633f623556b3b98155a302e179c3",
+      "lines": 81
+    },
+    {
+      "repo": "anthropics/claude-agent-sdk-typescript",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/anthropics/claude-agent-sdk-typescript/HEAD/CLAUDE.md",
+      "sha256": "6c1c061bd63e133b74a842693f5fc55bfca66064cd3784055f0e82491b5a6249",
+      "lines": 37
+    },
+    {
+      "repo": "anthropics/claude-code-action",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/anthropics/claude-code-action/HEAD/CLAUDE.md",
+      "sha256": "efabf2a93f3080ff607b39ee0b30a8913b416ac922f3366b8b96e2983311adf4",
+      "lines": 59
+    },
+    {
+      "repo": "apache/airflow",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/apache/airflow/HEAD/AGENTS.md",
+      "sha256": "26cce908c8ac201e034f493b2d0e9e57b73a789257d3240854093b8bd6c6043a",
+      "lines": 256
+    },
+    {
+      "repo": "appwrite/appwrite",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/appwrite/appwrite/HEAD/AGENTS.md",
+      "sha256": "c919c457e556ea4176332c8457219761670df82af3f3112376166c7c64d7729b",
+      "lines": 336
+    },
+    {
+      "repo": "astral-sh/ruff",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/astral-sh/ruff/HEAD/AGENTS.md",
+      "sha256": "34d055b8c7d2cfec3bbaceefa19ef6c21dffe8ed0c50bbd1cb4b68ca9cc98f5d",
+      "lines": 243
+    },
+    {
+      "repo": "astral-sh/uv",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/astral-sh/uv/HEAD/AGENTS.md",
+      "sha256": "25ee17fdaac7eb3f1c96437e356366b491b16c0dd73933a224187f593f0df208",
+      "lines": 50
+    },
+    {
+      "repo": "biomejs/biome",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/biomejs/biome/HEAD/AGENTS.md",
+      "sha256": "131afdcb938fecb4367b984ebec9267017ff7f1803dc36598b75ba61c3bded26",
+      "lines": 88
+    },
+    {
+      "repo": "block/goose",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/block/goose/HEAD/AGENTS.md",
+      "sha256": "00a6e13a066c57b3a4ad7e2563b89d9e22da56f729d55541278f51397947c679",
+      "lines": 133
+    },
+    {
+      "repo": "browser-use/browser-use",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/browser-use/browser-use/HEAD/AGENTS.md",
+      "sha256": "0916062033999ba26678332708115f2e64c4768a32f97a543a36c1b963790b6e",
+      "lines": 51
+    },
+    {
+      "repo": "browser-use/browser-use",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/browser-use/browser-use/HEAD/CLAUDE.md",
+      "sha256": "c22dcac11db36839c33da17e62fb800bb7b44093295783f50763f2b2f5815690",
+      "lines": 51
+    },
+    {
+      "repo": "calcom/cal.com",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/calcom/cal.com/HEAD/AGENTS.md",
+      "sha256": "0cd9ff327e58b65dc75e7ef9deec7b24b86adf90e31d298263f3c575df0561ee",
+      "lines": 245
+    },
+    {
+      "repo": "cline/cline",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/cline/cline/HEAD/AGENTS.md",
+      "sha256": "7f6daa4f58c28d4df1698522af27ceb09cc1c5f76ffad2ea25032b9689667fe1",
+      "lines": 35
+    },
+    {
+      "repo": "crewAIInc/crewAI",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/crewAIInc/crewAI/HEAD/AGENTS.md",
+      "sha256": "03a3efb0ebb1fbaffdbeb8d29f3c8d996bb8184e0b389f05cd306539dbaadf35",
+      "lines": 46
+    },
+    {
+      "repo": "denoland/deno",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/denoland/deno/HEAD/CLAUDE.md",
+      "sha256": "69015aad5ec6666900043d15d0d5a82bd961327821bd891659c14d6b0113f22f",
+      "lines": 434
+    },
+    {
+      "repo": "documenso/documenso",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/documenso/documenso/HEAD/AGENTS.md",
+      "sha256": "c102992faa5d66841a6ef99c4e0a326a14ec8c8bd1463bbbc46ef7de07cc91f6",
+      "lines": 103
+    },
+    {
+      "repo": "duckdb/duckdb",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/duckdb/duckdb/HEAD/AGENTS.md",
+      "sha256": "b1c8dfc6864582f6537ecc13f3fcecabd325299424640d313ab522299ce3ec82",
+      "lines": 506
+    },
+    {
+      "repo": "elastic/kibana",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/elastic/kibana/HEAD/AGENTS.md",
+      "sha256": "7927869a3be3acb658e97f7661c7eab5040eed9fce6569620595f36793043f59",
+      "lines": 108
+    },
+    {
+      "repo": "electron/electron",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/electron/electron/HEAD/CLAUDE.md",
+      "sha256": "238a013c667ba4f3322fa0446395aa9db856dd6a4b14efad6783c05738e2989d",
+      "lines": 347
+    },
+    {
+      "repo": "excalidraw/excalidraw",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/excalidraw/excalidraw/HEAD/AGENTS.md",
+      "sha256": "1a93e041546f379aa48c7dde5ee3a614ddc383b4079725ff10efd98913e2e5e5",
+      "lines": 21
+    },
+    {
+      "repo": "excalidraw/excalidraw",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/excalidraw/excalidraw/HEAD/CLAUDE.md",
+      "sha256": "2b4fdfbcc0ae5c87254afac235b02cf580df04fd3e21bbd0cfb6050f95f19b3c",
+      "lines": 35
+    },
+    {
+      "repo": "facebook/react",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/facebook/react/HEAD/CLAUDE.md",
+      "sha256": "01bfd26b915b0f9328f64a396b765c335e9a38ba5fc9ee2117eee6b465533afd",
+      "lines": 14
+    },
+    {
+      "repo": "getsentry/sentry-javascript",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/getsentry/sentry-javascript/HEAD/AGENTS.md",
+      "sha256": "dfb2096ca3424757b16c279747493d8cb40876f05f312141d56fd52f78c9ba6c",
+      "lines": 135
+    },
+    {
+      "repo": "getsentry/sentry",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/getsentry/sentry/HEAD/AGENTS.md",
+      "sha256": "df55f4930c8694d2924ebbc8478123e568e767acae9e3924c62259da94a8f347",
+      "lines": 135
+    },
+    {
+      "repo": "ggml-org/llama.cpp",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/HEAD/AGENTS.md",
+      "sha256": "04bc3e1da411562527f27892c17bbba1b5d575fea579b68a394158f9ce3eea93",
+      "lines": 251
+    },
+    {
+      "repo": "google-gemini/gemini-cli",
+      "file": "GEMINI.md",
+      "url": "https://raw.githubusercontent.com/google-gemini/gemini-cli/HEAD/GEMINI.md",
+      "sha256": "74dab8e16a1ac9ea84d061a61944eab80b2991412daf02ab98e319ea61f49688",
+      "lines": 97
+    },
+    {
+      "repo": "grafana/grafana",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/grafana/grafana/HEAD/AGENTS.md",
+      "sha256": "bc9e058e57eff0d73a38f50233ff69d687a8838f9cd4f6aa72fa36fb3fa1260d",
+      "lines": 188
+    },
+    {
+      "repo": "home-assistant/core",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/home-assistant/core/HEAD/AGENTS.md",
+      "sha256": "e25eec10ca2e6ca3e87d799a31cd2b8e377dcee3535c7f1f8d825340aa7a449d",
+      "lines": 78
+    },
+    {
+      "repo": "huggingface/transformers",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/HEAD/AGENTS.md",
+      "sha256": "fb4aa30042dd41ae132ca99af051039a30a0fbc357a4c96cef06196f74fadc14",
+      "lines": 49
+    },
+    {
+      "repo": "immich-app/immich",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/immich-app/immich/HEAD/AGENTS.md",
+      "sha256": "b37768f7fe60527281e87f603d09f54f61ec06d08d72fb00faedb0923d6f1601",
+      "lines": 22
+    },
+    {
+      "repo": "kubernetes/kubernetes",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/kubernetes/kubernetes/HEAD/AGENTS.md",
+      "sha256": "622bc8e8b244a22cdeeddc0a1c4f11cf86631eb9a5a3bdadea575f4af0bc47f7",
+      "lines": 40
+    },
+    {
+      "repo": "langchain-ai/langchain",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/langchain-ai/langchain/HEAD/AGENTS.md",
+      "sha256": "2d6d7ad9785af3e817ef80babe50a77d3b440c869644ebadebbbddc9589c694c",
+      "lines": 391
+    },
+    {
+      "repo": "langchain-ai/langgraph",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/langchain-ai/langgraph/HEAD/AGENTS.md",
+      "sha256": "56db7b3d0384e39770a853f343d1e30f5b08aab5305f65ec0a5d60bb0170e0ca",
+      "lines": 99
+    },
+    {
+      "repo": "lobehub/lobe-chat",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/lobehub/lobe-chat/HEAD/AGENTS.md",
+      "sha256": "ab27b0abaa94645c4514a1fc930ba40b040e8764b4125aeaa06f8efd0158c566",
+      "lines": 202
+    },
+    {
+      "repo": "makeplane/plane",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/makeplane/plane/HEAD/AGENTS.md",
+      "sha256": "9e792f2065e87b2d12a71d27a50cbbe5af4562247705349b0dae2ae4946c7300",
+      "lines": 60
+    },
+    {
+      "repo": "mastra-ai/mastra",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/mastra-ai/mastra/HEAD/AGENTS.md",
+      "sha256": "72f61f5bde89d1f70005d316dfc46b1185fa99914a78f476a41d0d26c1b795c4",
+      "lines": 19
+    },
+    {
+      "repo": "mattermost/mattermost",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/mattermost/mattermost/HEAD/AGENTS.md",
+      "sha256": "a6cf99558d821a490fd5a807c03b38717df6a0452fca359a6606bc8799a9803b",
+      "lines": 62
+    },
+    {
+      "repo": "microsoft/TypeScript",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/microsoft/TypeScript/HEAD/AGENTS.md",
+      "sha256": "6e737356f58227938a958c19ae8c78ff00d69cfa3b56456b7ee0f12e99fe54fe",
+      "lines": 178
+    },
+    {
+      "repo": "microsoft/playwright",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/microsoft/playwright/HEAD/AGENTS.md",
+      "sha256": "f01789e7a459e3c514e96b30ce5ed2e54e250a7fdda4acc74273ff175601050d",
+      "lines": 190
+    },
+    {
+      "repo": "modelcontextprotocol/inspector",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/inspector/HEAD/AGENTS.md",
+      "sha256": "d59c5f08e6952afcc2e0c9c062f8930d5fac218c7aae652fe7ec8986293ec228",
+      "lines": 699
+    },
+    {
+      "repo": "modelcontextprotocol/python-sdk",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/python-sdk/HEAD/AGENTS.md",
+      "sha256": "cbcf162fd2b31a465d1a4a94fa43ef866022c8a6018b548bb5ae4dfb35aa7f4f",
+      "lines": 167
+    },
+    {
+      "repo": "modelcontextprotocol/servers",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/servers/HEAD/AGENTS.md",
+      "sha256": "a40698eb2eae632878ddc4f734e5ddc1f62fd7765f64ef75a6b562566c213d0e",
+      "lines": 783
+    },
+    {
+      "repo": "modelcontextprotocol/typescript-sdk",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/typescript-sdk/HEAD/CLAUDE.md",
+      "sha256": "78743ae485f83731af79311d56fc0ffd79fb2cda79a9618ba3483e3a73cbe2b7",
+      "lines": 15
+    },
+    {
+      "repo": "n8n-io/n8n",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/n8n-io/n8n/HEAD/AGENTS.md",
+      "sha256": "d2c64d5a85a140ea3b61faebf26e21bb9ae5c2905aeefa16a155880a5d1c915b",
+      "lines": 478
+    },
+    {
+      "repo": "nodejs/node",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/nodejs/node/HEAD/AGENTS.md",
+      "sha256": "411bfbc2150092fde13eb75dac977d12c26ba5cc3bf7cddc2699d521d22785c8",
+      "lines": 65
+    },
+    {
+      "repo": "ollama/ollama",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/HEAD/AGENTS.md",
+      "sha256": "9cd30b469bc637faee8a9cdaf8879e13db60c52c9b82b2f9f5bd8314e7512144",
+      "lines": 22
+    },
+    {
+      "repo": "openai/openai-agents-js",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/openai/openai-agents-js/HEAD/AGENTS.md",
+      "sha256": "a3094dffb909b8737f98c35eea62f9057e715f96c1d67f5792e494db32213752",
+      "lines": 187
+    },
+    {
+      "repo": "openai/openai-agents-python",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/openai/openai-agents-python/HEAD/AGENTS.md",
+      "sha256": "04c67f35d86eb2312f3e18435fb9a5e115e85d7837c10b7c39f57002a8d72b64",
+      "lines": 107
+    },
+    {
+      "repo": "openai/openai-node",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/openai/openai-node/HEAD/AGENTS.md",
+      "sha256": "4c0d48d6e961ed784d189a0d1f371c75a4854a99ae4df0a82db2fccd8b9afe1a",
+      "lines": 59
+    },
+    {
+      "repo": "openai/openai-python",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/openai/openai-python/HEAD/AGENTS.md",
+      "sha256": "552ac1f77a0c0804e1d64e268df6cde0136d692bae7502d322a3addcafbf1c74",
+      "lines": 60
+    },
+    {
+      "repo": "outline/outline",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/outline/outline/HEAD/AGENTS.md",
+      "sha256": "94bcc6e3648588308e4bfc35554316f838313f131c97046763f46be81c152cc7",
+      "lines": 248
+    },
+    {
+      "repo": "oven-sh/bun",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/HEAD/CLAUDE.md",
+      "sha256": "a2454d2f4953f2c71410d815b3e4705f22c5b47e4f51e710d200dce3035c577b",
+      "lines": 245
+    },
+    {
+      "repo": "prisma/prisma",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/prisma/prisma/HEAD/AGENTS.md",
+      "sha256": "3de7105c4599e66519a4b985c8aa3c864e9efc6d4be721c1bafc2a7214b2e35e",
+      "lines": 137
+    },
+    {
+      "repo": "pydantic/pydantic-ai",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/pydantic/pydantic-ai/HEAD/AGENTS.md",
+      "sha256": "332988d9bc7c7736662baff7bfeac48e2f8c0815264b82d45c876c4f3a3d7e17",
+      "lines": 178
+    },
+    {
+      "repo": "python/cpython",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/python/cpython/HEAD/AGENTS.md",
+      "sha256": "33413dcb3659759936382afe68b0e9758143a3fa6a255ef33313dd5bf04c10fc",
+      "lines": 30
+    },
+    {
+      "repo": "pytorch/pytorch",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/pytorch/pytorch/HEAD/CLAUDE.md",
+      "sha256": "de0504b096f386a45afe2b948021d168fabdc4f88aee859d1cdd536156bb8618",
+      "lines": 382
+    },
+    {
+      "repo": "ray-project/ray",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/ray-project/ray/HEAD/AGENTS.md",
+      "sha256": "5fa66fbf57d09f7d9f068879ed425ee08c6fb219e8a4e8fa2bbe6ed8093e0b1c",
+      "lines": 139
+    },
+    {
+      "repo": "remix-run/react-router",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/remix-run/react-router/HEAD/AGENTS.md",
+      "sha256": "26d0b881712baa894359226ec8ff92d9344bcd8eb3278cfe88b0845ea1886b24",
+      "lines": 159
+    },
+    {
+      "repo": "remix-run/react-router",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/remix-run/react-router/HEAD/CLAUDE.md",
+      "sha256": "311c8a3c4e53529d4ce7ee5c40b88e29527b5ceb0fc071493c872645f22b9e7c",
+      "lines": 27
+    },
+    {
+      "repo": "rust-lang/rust",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/HEAD/AGENTS.md",
+      "sha256": "6a4d9acda26fd02dbe7dd8662fbaab6b432d0d640f471f27cd9b7927a9dd1107",
+      "lines": 266
+    },
+    {
+      "repo": "sst/opencode",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/sst/opencode/HEAD/AGENTS.md",
+      "sha256": "fc6165251231ff03bc7b48cc98267a036ba21f0780d2061848de164f3ae15128",
+      "lines": 222
+    },
+    {
+      "repo": "supabase/supabase",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/supabase/supabase/HEAD/AGENTS.md",
+      "sha256": "1c731670a789b98e5f411f641f5f1dcab894c8da99b5ff6beee6c6a623574af8",
+      "lines": 78
+    },
+    {
+      "repo": "sveltejs/svelte",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/sveltejs/svelte/HEAD/AGENTS.md",
+      "sha256": "43c41bd42734c4c16ea310d605724975caf927eced93f7ce2039b4f273c24d28",
+      "lines": 25
+    },
+    {
+      "repo": "temporalio/temporal",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/temporalio/temporal/HEAD/AGENTS.md",
+      "sha256": "ecaf40822c9e64bbae308f53e2d7eb4d32befb126f0bdede2474610a242dcfb4",
+      "lines": 48
+    },
+    {
+      "repo": "tldraw/tldraw",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/tldraw/tldraw/HEAD/AGENTS.md",
+      "sha256": "7d9f002d1fbce07ff02e823db2fa603ae9cf67ae833456a3ab1a6d29a533c254",
+      "lines": 229
+    },
+    {
+      "repo": "trpc/trpc",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/trpc/trpc/HEAD/AGENTS.md",
+      "sha256": "15ade5d218c68029816b5736da22393f13e70e31680c85809619ded63ccb6b3d",
+      "lines": 38
+    },
+    {
+      "repo": "twentyhq/twenty",
+      "file": "CLAUDE.md",
+      "url": "https://raw.githubusercontent.com/twentyhq/twenty/HEAD/CLAUDE.md",
+      "sha256": "9c10cabe70b2a95bfe08d0427e7e13d190abd2c77a9f42ad893d913fd8e31d54",
+      "lines": 63
+    },
+    {
+      "repo": "vercel/ai",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/vercel/ai/HEAD/AGENTS.md",
+      "sha256": "187a64bbb73075e4496ce3ea29110e35ac2a9dd80831f7a93dae6b2094120f0f",
+      "lines": 363
+    },
+    {
+      "repo": "vercel/next.js",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/vercel/next.js/HEAD/AGENTS.md",
+      "sha256": "5bd444c982852875d90d44d01781ec3ceeb78f13ed40e05880b1da1edfa66637",
+      "lines": 533
+    },
+    {
+      "repo": "vitest-dev/vitest",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/vitest-dev/vitest/HEAD/AGENTS.md",
+      "sha256": "83ced9c8bdf82e3c449854161ec4891ee1cded8607e8e1b96ca5f97b9030e589",
+      "lines": 268
+    },
+    {
+      "repo": "vllm-project/vllm",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/HEAD/AGENTS.md",
+      "sha256": "b90edd948932c2219892025d4625f04b6e4b4b1af73e01a183707116487a9419",
+      "lines": 166
+    },
+    {
+      "repo": "withastro/astro",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/withastro/astro/HEAD/AGENTS.md",
+      "sha256": "c24dda7ce409105f9a229749af4a5f1a6265583b7ef58a7971462bd4abd25857",
+      "lines": 166
+    },
+    {
+      "repo": "zed-industries/zed",
+      "file": "AGENTS.md",
+      "url": "https://raw.githubusercontent.com/zed-industries/zed/HEAD/AGENTS.md",
+      "sha256": "0a84d120fe44fb8aaf06cfcbc39806cdf0cfc41cce71e4cbbb784878a1aa8f34",
+      "lines": 188
+    }
+  ]
+}
