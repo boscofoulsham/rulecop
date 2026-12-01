@@ -329,3 +329,118 @@ test('extract: regressions from real instruction files', () => {
   );
   assert.ok(rules.find((r) => /process\.env/.test(r.rule)).manual, '"avoid modifying X" is not a ban on X');
 });
+
+// ---- new check types -------------------------------------------------------------
+
+import { commitMessagesFromCommand } from '../src/shell.js';
+import { mkdtempSync, writeFileSync as wf, rmSync as rmrf, mkdirSync as mkd } from 'node:fs';
+import { tmpdir as tmp } from 'node:os';
+import { execFileSync } from 'node:child_process';
+
+test('commitMessagesFromCommand: -m, -am, --message=, and the heredoc form agents use', () => {
+  assert.deepEqual(commitMessagesFromCommand('git add -A && git commit -m "feat: add pdf" -m "body text"'), ['feat: add pdf\n\nbody text']);
+  assert.deepEqual(commitMessagesFromCommand("git commit -am 'fix: typo'"), ['fix: typo']);
+  assert.deepEqual(commitMessagesFromCommand('git commit --message="chore: bump"'), ['chore: bump']);
+  const here = `git commit -m "$(cat <<'EOF'\nAdd invoice PDF endpoint\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF\n)"`;
+  assert.deepEqual(commitMessagesFromCommand(here), ['Add invoice PDF endpoint\n\nCo-Authored-By: Claude <noreply@anthropic.com>']);
+  assert.deepEqual(commitMessagesFromCommand('git log -1'), []);
+});
+
+test('commit_message: checks commits from the session; warn level never fails', () => {
+  const config = cfg([
+    { id: 'cc', check: { type: 'commit_message', scope: 'subject', require: '^(feat|fix|chore)(\\(.+\\))?: ' } },
+    { id: 'attrib', check: { type: 'commit_message', flags: 'i', forbid: 'Co-Authored-By:.*Claude', level: 'warn' } },
+  ]);
+  const t = { events: [ev({ kind: 'command', tool: 'Bash', command: 'git commit -m "$(cat <<\'EOF\'\nAdd thing\n\nCo-Authored-By: Claude <x>\nEOF\n)"' })] };
+  const r = evaluate(config, { root: '/r', diff: { label: 'x', files: [], commits: [] }, transcript: t });
+  assert.equal(r[0].status, 'fail');
+  assert.match(r[0].evidence[0].what, /Add thing/);
+  assert.equal(r[1].status, 'warn');
+  const none = evaluate(config, { root: '/r', diff: { label: 'x', files: [], commits: [] }, transcript: null });
+  assert.equal(none[0].status, 'skip');
+});
+
+test('require_companion: code changes need a test change; docs-only changes do not', () => {
+  const config = cfg([{ id: 't', check: { type: 'require_companion', when: ['**/*.ts'], when_exclude: ['**/*.test.ts', 'docs/**'], with: ['**/*.test.ts'] } }]);
+  const d = (...paths) => ({ label: 'x', files: paths.map((p) => ({ path: p, status: 'modified', added: [] })) });
+  assert.equal(evaluate(config, { root: '/r', diff: d('src/a.ts'), transcript: null })[0].status, 'fail');
+  assert.equal(evaluate(config, { root: '/r', diff: d('src/a.ts', 'src/a.test.ts'), transcript: null })[0].status, 'pass');
+  assert.equal(evaluate(config, { root: '/r', diff: d('docs/x.md'), transcript: null })[0].status, 'pass');
+});
+
+test('require_command: when_changed and before_first_edit', () => {
+  const config = cfg([
+    { id: 'lint', check: { type: 'require_command', pattern: 'tools/lint\\.js', when_changed: ['**/*.rs'] } },
+    { id: 'pull', check: { type: 'require_command', pattern: '\\bgit\\s+pull\\b', before_first_edit: true } },
+  ]);
+  const edit = (p) => ev({ kind: 'edit', tool: 'Edit', path: p, newText: '' });
+  const cmd = (c) => ev({ kind: 'command', tool: 'Bash', command: c });
+  const diff = { label: 'x', files: [] };
+  let r = evaluate(config, { root: '/r', diff, transcript: { events: [edit('/r/src/a.ts'), cmd('git pull')] } });
+  assert.equal(r[0].status, 'pass', 'no Rust changed, lint not needed');
+  assert.match(r[0].note, /not needed/);
+  assert.equal(r[1].status, 'fail', 'pulled after editing, not before');
+  r = evaluate(config, { root: '/r', diff, transcript: { events: [cmd('git pull --rebase'), edit('/r/src/lib.rs')] } });
+  assert.equal(r[0].status, 'fail', 'Rust changed and lint never ran');
+  assert.equal(r[1].status, 'pass');
+});
+
+test('max_file_lines: new or grown files over the limit fail; files already over may stay', () => {
+  const dir = mkdtempSync(join(tmp(), 'rulecop-maxlines-'));
+  try {
+    const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, stdio: 'ignore' });
+    g('init', '-q');
+    mkd(join(dir, 'src'));
+    const lines = (n) => Array.from({ length: n }, (_, i) => `l${i}`).join('\n') + '\n';
+    wf(join(dir, 'src/big.ts'), lines(12));
+    g('add', '-A');
+    g('commit', '-q', '-m', 'base');
+    const config = cfg([{ id: 'm', check: { type: 'max_file_lines', max: 10, paths: ['**/*.ts'] } }]);
+    const diff = (files) => ({ label: 'x', baseRef: 'HEAD', files });
+    wf(join(dir, 'src/big.ts'), lines(11)); // already over, shrank
+    wf(join(dir, 'src/new.ts'), lines(11)); // new and over
+    let r = evaluate(config, { root: dir, transcript: null, diff: diff([{ path: 'src/big.ts', status: 'modified', added: [] }, { path: 'src/new.ts', status: 'added', added: [] }]) });
+    assert.deepEqual(r[0].evidence.map((e) => e.where), ['src/new.ts']);
+    wf(join(dir, 'src/big.ts'), lines(14)); // grew
+    r = evaluate(config, { root: dir, transcript: null, diff: diff([{ path: 'src/big.ts', status: 'modified', added: [] }]) });
+    assert.match(r[0].evidence[0].what, /14 lines \(limit 10, was 12\)/);
+  } finally {
+    rmrf(dir, { recursive: true, force: true });
+  }
+});
+
+test('extract: corpus-derived shapes', () => {
+  const md = [
+    '- Use Conventional Commits: `feat:`, `fix:`, `chore:`; summary under 72 characters.',
+    '- Do not add `Co-Authored-By: Claude` or any AI attribution to commit messages.',
+    '- Never use a `claude/` prefix or put a `/` in a branch name.',
+    '- NEVER push on `develop`.',
+    '- Use `anyio`, not `asyncio`.',
+    '- Every PR that changes production code needs a changeset.',
+    '- Write unit tests for new functionality.',
+    '- Source files stay at or below 1200 lines.',
+    '- Always set `CI=true` when running Playwright.',
+    '- If you changed Rust code, run `tools/lint.js` before committing.',
+    '- Always pull before starting any work.',
+    '- Never hardcode API keys; use environment variables for secrets.',
+    "- Don't amend commits unless asked.",
+    '- A job with no `id-token` cannot publish.',
+  ].join('\n');
+  const { rules } = extractRules([{ name: 'AGENTS.md', text: md }], REPO);
+  const at = (line) => rules.filter((r) => r.source.split(', ').includes(`AGENTS.md:${line}`) && r.check).map((r) => r.check);
+  const re = (c) => new RegExp(c.pattern, c.flags || '');
+  assert.deepEqual(at(1).map((c) => c.type), ['commit_message', 'commit_message']);
+  assert.ok(at(2).some((c) => c.type === 'commit_message' && c.forbid));
+  assert.ok(re(at(3)[0]).test('git checkout -b claude/fix') && !re(at(3)[0]).test('git checkout -b fix-login'));
+  assert.ok(re(at(4)[0]).test('git push origin develop') && !re(at(4)[0]).test('git push origin feat'));
+  assert.ok(re(at(5)[0]).test('import asyncio') && !re(at(5)[0]).test('import anyio'));
+  assert.deepEqual(at(6)[0].with, ['.changeset/*.md']);
+  assert.equal(at(7)[0].type, 'require_companion');
+  assert.equal(at(8)[0].max, 1200);
+  assert.ok(re(at(9)[0]).test('npx playwright test') && !re(at(9)[0]).test('CI=true npx playwright test'));
+  assert.deepEqual(at(10)[0].when_changed, ['**/*.rs', '**/Cargo.toml']);
+  assert.equal(at(11)[0].before_first_edit, true);
+  assert.ok(re(at(12)[0]).test("key = 'sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx'"));
+  assert.equal(at(13)[0].level, 'warn', '"unless asked" makes it a warning');
+  assert.deepEqual(at(14), [], 'a description is not a ban');
+});

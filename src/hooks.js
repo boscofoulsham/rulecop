@@ -16,8 +16,8 @@
 //   output { "decision": "deny", "reason": "..." }; AfterAgent deny forces a retry with reason as the new prompt.
 //   shell tool is run_shell_command; file tools write_file and replace take tool_input.file_path.
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
-import { join, dirname, isAbsolute, resolve } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, realpathSync } from 'node:fs';
+import { join, dirname, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { commandViolations, pathViolations, toRepoPath } from './checks.js';
 import { parseApplyPatch } from './transcripts/codex.js';
@@ -27,6 +27,40 @@ const MARK = 'rulecop';
 
 export function defaultCommand(version) {
   return `npx -y rulecop@${version}`;
+}
+
+// How each agent spells "this project's root" inside a hook command:
+//   Claude Code: ${CLAUDE_PROJECT_DIR} placeholder / env var (https://code.claude.com/docs/en/hooks, "Reference scripts by path")
+//   Codex:       $(git rev-parse --show-toplevel), as in its hooks.json example (https://developers.openai.com/codex/hooks)
+//   Gemini CLI:  $GEMINI_PROJECT_DIR, as in its settings example (https://geminicli.com/docs/hooks/)
+const PROJECT_DIR = { claude: '${CLAUDE_PROJECT_DIR}', codex: '$(git rev-parse --show-toplevel)', gemini: '$GEMINI_PROJECT_DIR' };
+
+/**
+ * Pick the command a hook should run, fastest first:
+ *   1. rulecop installed in this project (node_modules/.bin), referenced from the project root
+ *   2. rulecop on PATH (a global install), by absolute path; npx's temporary bin dirs don't count
+ *   3. npx -y rulecop@<version> (downloads on first use, adds startup time to every tool call)
+ */
+export function resolveHookCommand(agent, root, { scope = 'project', version, env = process.env } = {}) {
+  const local = join(root, 'node_modules', '.bin', 'rulecop');
+  if (scope !== 'user' && existsSync(local)) {
+    return { command: `"${PROJECT_DIR[agent]}/node_modules/.bin/rulecop"`, kind: 'local', why: `found ${relative(root, local)}` };
+  }
+  for (const dir of (env.PATH || '').split(delimiter)) {
+    if (!dir || /[\\/]_npx[\\/]|[\\/]\.npm[\\/]|node_modules[\\/]\.bin/.test(dir)) continue;
+    const p = join(dir, 'rulecop');
+    if (existsSync(p)) {
+      let real = p;
+      try {
+        real = realpathSync(p);
+      } catch {
+        // keep p
+      }
+      if (/[\\/]_npx[\\/]/.test(real)) continue;
+      return { command: `"${p}"`, kind: 'global', why: `found ${p} on PATH` };
+    }
+  }
+  return { command: defaultCommand(version), kind: 'npx', why: 'no local or global install found; npx downloads it on first use' };
 }
 
 export function settingsTarget(agent, root, scope = 'project', env = process.env) {

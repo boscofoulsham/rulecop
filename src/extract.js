@@ -70,7 +70,7 @@ const PHRASE_COMMANDS = [
 ];
 
 const NEGATION = /\b(never|don'?t|do\s+not|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t|avoid|no|not\s+allowed|forbidden|prohibited|banned|not\s+permitted|is\s+not\s+permitted|off[- ]limits|under\s+no\s+circumstances|refrain\s+from|stop)\b/i;
-const DIRECTIVE = /\b(always|never|must|should|make\s+sure|ensure|prefer|only|required?|need\s+to|remember\s+to|be\s+sure\s+to|don'?t|do\s+not|avoid|forbidden)\b/i;
+const DIRECTIVE = /\b(always|never|must|should|make\s+sure|ensure|prefer|only|required?|requires|needs?\s+(?:a|an|to)|need\s+to|stays?\s+(?:at\s+or\s+)?(?:under|below|within)|remember\s+to|be\s+sure\s+to|don'?t|do\s+not|avoid|forbidden)\b/i;
 const IMPERATIVE_START = /^(use|run|keep|write|add|put|prefer|avoid|never|always|don'?t|do\s+not|no|make|ensure|check|follow|leave|commit|name|place|import|call|return|test|lint|format|wrap|treat|ask|update|edit|create|delete|remove|push|publish|install|document|validate|log|handle|store|read|explain|describe|include|mention|summari[sz]e|list|show|tell|be|stay|think|plan|double-check|verify|review|match|mirror|reuse|stick|limit|split|group|sort|declare|define|throw|catch|annotate|type|comment|rebase|squash|branch|open|close|merge|pin|bump|tag|stop|only)\b/i;
 const LEADING_CLAUSE = /^(?:when|if|before|after|once|while|unless|whenever|for)\b[^,]{0,120},\s*/i;
 const PATH_VERB = /\b(edit|modify|touch|change|write\s+to|overwrite|delete|remove|rename|commit|check\s+in|update|regenerate\s+by\s+hand|hand[- ]edit)\b/i;
@@ -688,7 +688,9 @@ function classify(unit, project) {
   const full = headingNeg ? `${unit.heading}: ${context}` : context;
   const codes = codeSpans(unit.text);
   const negated = NEGATION.test(full);
-  const sentences = plain.split(/(?<=[.!?])\s+(?=[A-Z`])/).map((x) => x.replace(/^[A-Z][\w /&()-]{0,40}:\s+/, ''));
+  const raw = plain.split(/(?<=[.!?])\s+(?=[A-Z`])/);
+  // test each sentence as written and without a "Label:" prefix ("Use Conventional Commits: ..." is itself imperative)
+  const sentences = [...raw, ...raw.map((x) => x.replace(/^[A-Z][\w /&()-]{0,40}:\s+/, ''))];
   const imperative = sentences.some((x) => IMPERATIVE_START.test(x) || IMPERATIVE_START.test(x.replace(LEADING_CLAUSE, '')));
   const directive = negated || DIRECTIVE.test(full) || imperative || (headingNeg && codes.length > 0);
   if (!directive) return null;

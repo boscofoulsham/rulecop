@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// Fake `claude` CLI for tests: logs how it was called, answers like `claude -p --output-format json --json-schema`.
+const { appendFileSync, readFileSync } = require('node:fs');
+const { respond } = require('./respond.cjs');
+const stdin = readFileSync(0, 'utf8');
+const args = process.argv.slice(2);
+if (process.env.FAKE_LLM_LOG) appendFileSync(process.env.FAKE_LLM_LOG, JSON.stringify({ bin: 'claude', args, cwd: process.cwd(), disable: process.env.RULECOP_DISABLE_HOOKS || null }) + '\n');
+const instruction = args[args.indexOf('-p') + 1];
+process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: respond(`${instruction}\n\n${stdin}`) }));

@@ -16,7 +16,7 @@ import {
   planInstall,
   applyInstall,
   hooksSnippet,
-  defaultCommand,
+  resolveHookCommand,
   readStdin,
   preToolDecision,
   preToolOutput,
@@ -257,14 +257,20 @@ function cmdHookInstall(opts, remove = false) {
   const scope = opts.user ? 'user' : opts.local ? 'local' : 'project';
   if (opts.local && agent !== 'claude') throw new UsageError('--local only applies to Claude Code');
   const target = settingsTarget(agent, root, scope);
-  const cmd = opts.command || defaultCommand(VERSION);
+  const resolved = opts.command ? { command: opts.command, kind: 'custom', why: '--command' } : resolveHookCommand(agent, root, { scope, version: VERSION });
+  const cmd = resolved.command;
   const plan = planInstall(agent, target, cmd, { remove });
   const shown = target.startsWith(root) ? relative(process.cwd(), target) : target.replace(process.env.HOME || homedir(), '~');
   if (!plan.changed) {
     out(remove ? `no rulecop hooks in ${shown}; nothing to do\n` : `${shown} already has these rulecop hooks; nothing to do\n`);
     return 0;
   }
-  out(`${remove ? 'Removing rulecop hooks from' : 'Adding rulecop hooks to'} ${shown}${plan.exists ? '' : ' (new file)'}\n\n`);
+  out(`${remove ? 'Removing rulecop hooks from' : 'Adding rulecop hooks to'} ${shown}${plan.exists ? '' : ' (new file)'}\n`);
+  if (!remove) {
+    out(`hook command: ${cmd}  (${resolved.why})\n`);
+    if (resolved.kind === 'npx') out('tip: `npm i -D rulecop` (or -g) and re-run this so each tool call skips npx startup.\n');
+  }
+  out('\n');
   if (plan.exists) out(lineDiff(JSON.stringify(plan.before, null, 2), plan.afterText.trimEnd()) + '\n\n');
   else out(plan.afterText + '\n');
   if (!opts.write) {

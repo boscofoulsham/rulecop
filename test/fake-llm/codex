@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// Fake `codex exec`: writes the final message to the -o file.
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { respond } = require('./respond.cjs');
+const stdin = readFileSync(0, 'utf8');
+const args = process.argv.slice(2);
+if (process.env.FAKE_LLM_LOG) appendFileSync(process.env.FAKE_LLM_LOG, JSON.stringify({ bin: 'codex', args, cwd: process.cwd() }) + '\n');
+writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(respond(`${args[args.length - 1]}\n\n${stdin}`)));
