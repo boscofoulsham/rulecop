@@ -115,8 +115,16 @@ test('llm: codex exec backend and RULECOP_LLM_CMD backend', (t) => {
   assert.ok(YAML.parse(readFileSync(join(s.repo, '.rulecop.yml'), 'utf8')).rules.some((x) => x.proposed_by === 'llm'));
 });
 
-test('llm: no backend available gives a clear error', () => {
+test('llm: no backend available gives a clear error, not a stack trace', (t) => {
   assert.throws(() => pickBackend('auto', { PATH: '' }), /needs one of: the claude or codex CLI/);
+  const s = setup(t);
+  const empty = join(s.base, 'empty-path');
+  mkdirSync(empty);
+  const r = s.run(['init', '--llm'], { PATH: empty });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /^rulecop: --llm needs one of/);
+  assert.doesNotMatch(r.stderr, /\n\s+at /);
+  assert.ok(!existsSync(join(s.repo, '.rulecop.yml')), 'nothing written when --llm fails');
 });
 
 async function mockServer(t, handler) {

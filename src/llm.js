@@ -22,6 +22,9 @@ import { join, delimiter } from 'node:path';
 
 export const BACKENDS = ['auto', 'cmd', 'claude', 'codex', 'anthropic', 'openai'];
 
+/** Errors a user can act on (no backend, backend failed); printed without a stack trace. */
+export class LlmError extends Error {}
+
 export function onPath(bin, env = process.env) {
   for (const dir of (env.PATH || '').split(delimiter)) {
     if (dir && existsSync(join(dir, bin))) return join(dir, bin);
@@ -31,7 +34,7 @@ export function onPath(bin, env = process.env) {
 
 export function pickBackend(requested = 'auto', env = process.env) {
   if (requested && requested !== 'auto') {
-    if (!BACKENDS.includes(requested)) throw new Error(`--llm-backend must be one of ${BACKENDS.join(', ')}`);
+    if (!BACKENDS.includes(requested)) throw new LlmError(`--llm-backend must be one of ${BACKENDS.join(', ')}`);
     return requested;
   }
   if (env.RULECOP_LLM_CMD) return 'cmd';
@@ -39,7 +42,7 @@ export function pickBackend(requested = 'auto', env = process.env) {
   if (onPath('codex', env)) return 'codex';
   if (env.ANTHROPIC_API_KEY) return 'anthropic';
   if (env.OPENAI_API_KEY) return 'openai';
-  throw new Error('--llm needs one of: the claude or codex CLI on PATH, ANTHROPIC_API_KEY, OPENAI_API_KEY, or RULECOP_LLM_CMD');
+  throw new LlmError('--llm needs one of: the claude or codex CLI on PATH, ANTHROPIC_API_KEY, OPENAI_API_KEY, or RULECOP_LLM_CMD');
 }
 
 export function describeBackend(backend, env = process.env) {
@@ -81,8 +84,8 @@ function run(cmd, args, input, env, opts = {}) {
       maxBuffer: 32 * 1024 * 1024,
       shell: opts.shell || false,
     });
-    if (r.error) throw new Error(`${cmd}: ${r.error.message}`);
-    if (r.status !== 0) throw new Error(`${cmd} exited ${r.status}: ${(r.stderr || r.stdout || '').trim().slice(0, 400)}`);
+    if (r.error) throw new LlmError(`${cmd}: ${r.error.message}`);
+    if (r.status !== 0) throw new LlmError(`${cmd} exited ${r.status}: ${(r.stderr || r.stdout || '').trim().slice(0, 400)}`);
     return { stdout: r.stdout, cwd };
   } finally {
     if (!opts.keep) rmSync(cwd, { recursive: true, force: true });
@@ -129,7 +132,7 @@ export async function llmJson({ backend, instruction, data, schema, env = proces
       }),
     });
     const body = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+    if (!res.ok) throw new LlmError(`Anthropic API ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
     const text = (body.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
     return parseJsonLoose(text);
   }
@@ -144,7 +147,7 @@ export async function llmJson({ backend, instruction, data, schema, env = proces
       }),
     });
     const body = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(`OpenAI API ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+    if (!res.ok) throw new LlmError(`OpenAI API ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
     const text = (body.output || [])
       .flatMap((o) => o.content || [])
       .filter((c) => c.type === 'output_text')

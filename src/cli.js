@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import YAML from 'yaml';
 import { repoRoot, collectDiff } from './git.js';
 import { loadConfig, configPath, CONFIG_NAME, ConfigError, normalizeConfig } from './config.js';
-import { pickBackend, describeBackend, proposeChecks, judgeRules, buildEvidence } from './llm.js';
+import { pickBackend, describeBackend, proposeChecks, judgeRules, buildEvidence, LlmError } from './llm.js';
 import { extractRules, findInstructionFiles, INSTRUCTION_FILES } from './extract.js';
 import { loadTranscript, findLatestTranscript } from './transcripts/index.js';
 import { evaluate, summarize, fixable } from './checks.js';
@@ -418,7 +418,7 @@ export async function main(argv) {
         throw new UsageError(`unknown command "${cmd}"`);
     }
   } catch (e) {
-    const known = e instanceof UsageError || e instanceof ConfigError;
+    const known = e instanceof UsageError || e instanceof ConfigError || e instanceof LlmError;
     err(`rulecop: ${known ? e.message : e.stack || e.message}\n`);
     // A crashing hook must not wedge the agent: exit 1 is a non-blocking error for all three agents.
     if (isHookRuntime) return 1;
