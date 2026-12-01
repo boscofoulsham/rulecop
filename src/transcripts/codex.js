@@ -145,7 +145,10 @@ export function eventsFromCodexObjects(objects) {
     if (o.type === 'session_meta' && p.cwd && !cwd) cwd = p.cwd;
     if (o.type !== 'response_item') continue;
     const base = { ts: o.timestamp || null, id: p.call_id || p.id || `codex-${seq}`, seq: seq++ };
-    if (p.type === 'function_call') {
+    if (p.type === 'message' && (p.role === 'user' || p.role === 'assistant')) {
+      const text = (p.content || []).map((c) => c.text || '').join('\n');
+      if (text.trim()) events.push({ ...base, kind: 'message', role: p.role, text });
+    } else if (p.type === 'function_call') {
       let args = null;
       try {
         args = JSON.parse(p.arguments || '{}');
@@ -168,6 +171,7 @@ export function eventsFromCodexObjects(objects) {
     }
   }
   for (const ev of events) {
+    if (ev.kind === 'message') continue;
     if (!outputs.has(ev.id)) {
       ev.result = null;
       continue;

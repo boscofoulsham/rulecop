@@ -3,7 +3,7 @@
 //
 //   node scripts/corpus.js fetch            download corpus/manifest.json entries into .corpus-cache/
 //   node scripts/corpus.js measure [--csv f] heuristic coverage over the cached corpus
-//   node scripts/corpus.js eval [--holdout]  score against the hand-labelled sample in corpus/eval.json
+//   node scripts/corpus.js eval [--holdout|--test]  score against a hand-labelled sample in corpus/
 //                                            (or the held-out one in corpus/holdout.json)
 //   node scripts/corpus.js build <list>     (maintainers) rebuild the manifest from "owner/repo FILE" lines
 //
@@ -207,10 +207,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'));
     if (cmd === 'fetch') await fetchAll(manifest);
     else if (cmd === 'eval') {
-      const file = process.argv.includes('--holdout') ? 'holdout.json' : 'eval.json';
+      const file = process.argv.includes('--holdout') ? 'holdout.json' : process.argv.includes('--test') ? 'test.json' : 'eval.json';
       const r = evaluateSample(JSON.parse(readFileSync(join(ROOT, 'corpus', file), 'utf8')));
       console.log(`corpus/${file}`);
-      if (arg === '--details') for (const d of r.details) if (d[1] !== 'none' || d[0] === 'checkable') console.log(d.join('  ||  '));
+      if (process.argv.includes('--details')) for (const d of r.details) if (d[1] !== 'none' || d[0] === 'checkable') console.log(d.join('  ||  '));
       console.log(`sample: ${r.items} lines (${r.notRule} not rules, ${r.judgement} judgement, ${r.checkable} checkable)${r.missing ? `, ${r.missing} missing` : ''}`);
       console.log(`correct checks: ${r.correct}  -> coverage of real rules ${(r.coverage * 100).toFixed(1)}% (${r.correct}/${r.checkable + r.judgement}), of checkable rules ${(r.checkableRecall * 100).toFixed(1)}% (${r.correct}/${r.checkable})`);
       console.log(`lines given a check: ${r.produced}  -> precision ${(r.precision * 100).toFixed(1)}% (wrong: ${r.wrongOnRule} on real rules, ${r.wrongOnNonRule} on non-rules)`);

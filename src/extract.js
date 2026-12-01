@@ -652,7 +652,13 @@ function genericChecks(full, codes, negated, headingNeg, alone) {
       }
     }
     const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c));
-    for (const c of codeCodes) checks.push(codeCheck(c, full));
+    // a ban on an arbitrary identifier is the least reliable guess (precision was low on the
+    // blind corpus sample), so it warns instead of failing; well-known tokens keep failing
+    for (const c of codeCodes) {
+      const cc = codeCheck(c, full);
+      if (!KNOWN_CODE.some((k) => k.test(c))) cc.check.level = 'warn';
+      checks.push(cc);
+    }
     if (alone && !codeCodes.length && !checks.length) {
       for (const pp of PHRASE_PATTERNS) if (pp.re.test(full)) checks.push(codeCheck(pp.code, full));
     }

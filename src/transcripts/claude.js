@@ -101,6 +101,10 @@ export function eventsFromClaudeObjects(objects) {
     if (!o || typeof o !== 'object') continue;
     if (o.cwd && !cwd) cwd = o.cwd;
     const content = o.message && Array.isArray(o.message.content) ? o.message.content : [];
+    if ((o.type === 'user' || o.type === 'assistant') && !o.isMeta) {
+      const text = typeof (o.message && o.message.content) === 'string' ? o.message.content : content.filter((b) => b && b.type === 'text').map((b) => b.text).join('\n');
+      if (text && text.trim()) events.push({ kind: 'message', role: o.type, text, ts: o.timestamp || null, id: o.uuid || `m${seq}`, seq: seq++ });
+    }
     if (o.type === 'assistant') {
       for (const block of content) {
         if (!block || block.type !== 'tool_use' || byId.has(block.id)) continue;
@@ -132,7 +136,7 @@ export function eventsFromClaudeObjects(objects) {
       }
     }
   }
-  for (const ev of events) ev.result = results.get(ev.id) || null;
+  for (const ev of events) if (ev.kind !== 'message') ev.result = results.get(ev.id) || null;
   events.sort((a, b) => {
     if (a.ts && b.ts && a.ts !== b.ts) return a.ts < b.ts ? -1 : 1;
     return a.seq - b.seq;

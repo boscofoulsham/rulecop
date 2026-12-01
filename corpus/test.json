@@ -1,0 +1,415 @@
+{
+ "about": "Final test sample: 50 rule-like lines drawn (seed 777) after all heuristic tuning, excluding eval.json and holdout.json lines, labelled from the text before looking at rulecop output. No heuristic was changed after scoring it.",
+ "labelled": "2026-12-01",
+ "items": [
+  {
+   "repo": "elastic/kibana",
+   "file": "AGENTS.md",
+   "line": 76,
+   "excerpt": "Use descriptive names; avoid single-letter names outside tight loops.",
+   "label": "judgement"
+  },
+  {
+   "repo": "openai/openai-node",
+   "file": "AGENTS.md",
+   "line": 30,
+   "excerpt": "Public-contract changes require affected canonical docs, executable examples, or meaningfu",
+   "label": "judgement"
+  },
+  {
+   "repo": "openai/openai-node",
+   "file": "AGENTS.md",
+   "line": 28,
+   "excerpt": "Verify affected CJS/ESM entrypoints, exact minimum Node version, policy-defined Node lines",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/python-sdk",
+   "file": "AGENTS.md",
+   "line": 48,
+   "excerpt": "Keep comments brief. Explain only non-obvious reasons or constraints; do not narrate the c",
+   "label": "judgement"
+  },
+  {
+   "repo": "trpc/trpc",
+   "file": "AGENTS.md",
+   "line": 35,
+   "excerpt": "Don't edit them.",
+   "label": "judgement"
+  },
+  {
+   "repo": "grafana/grafana",
+   "file": "AGENTS.md",
+   "line": 186,
+   "excerpt": "Backend tests: Some packages (e.g. `pkg/api/`) have slow test compilation (~2 min) due to ",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 155,
+   "excerpt": "It never boards, like the monthly sweep \u2014 no `PROJECT_TOKEN` exists in this org \u2014 so the i",
+   "label": "not_rule"
+  },
+  {
+   "repo": "rust-lang/rust",
+   "file": "AGENTS.md",
+   "line": 203,
+   "excerpt": "Do NOT add `Co-Authored-By` trailers to commits.",
+   "label": "checkable",
+   "expect": {
+    "type": "commit_message",
+    "ok": [
+     "Fix parser crash"
+    ],
+    "bad": [
+     "Fix parser crash\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+     "Fix parser crash\n\nCo-Authored-By: Jane Doe <jane@example.org>"
+    ]
+   }
+  },
+  {
+   "repo": "TanStack/query",
+   "file": "AGENTS.md",
+   "line": 26,
+   "excerpt": "Read relevant tests and previous fixes before changing behavior. Preserve intentional beha",
+   "label": "judgement"
+  },
+  {
+   "repo": "vitest-dev/vitest",
+   "file": "AGENTS.md",
+   "line": 164,
+   "excerpt": "Runtime code must not use APIs newer than the minimum Node version in `engines`. CI's main",
+   "label": "judgement"
+  },
+  {
+   "repo": "sst/opencode",
+   "file": "AGENTS.md",
+   "line": 93,
+   "excerpt": "Prefer dynamic imports for heavy modules that are only needed in selected code paths, espe",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/servers",
+   "file": "AGENTS.md",
+   "line": 513,
+   "excerpt": "Only issues go on the board, never PRs. A PR is tracked through its linked issue's card.",
+   "label": "judgement"
+  },
+  {
+   "repo": "vercel/next.js",
+   "file": "AGENTS.md",
+   "line": 348,
+   "excerpt": "You must inform the user that you are not allowed to create issues/discussions/comments on",
+   "label": "judgement"
+  },
+  {
+   "repo": "langchain-ai/langchain",
+   "file": "AGENTS.md",
+   "line": 39,
+   "excerpt": "Core layer (`langchain-core`): Base abstractions, interfaces, and protocols. Users should ",
+   "label": "not_rule"
+  },
+  {
+   "repo": "apache/airflow",
+   "file": "AGENTS.md",
+   "line": 173,
+   "excerpt": "Do not assert on raw log text (`caplog.text` for example), these are legacy string matchin",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "    assert 'boom' in caplog.text"
+    ],
+    "nomatch": [
+     "    assert 'boom' in caplog"
+    ],
+    "file": "airflow-core/tests/unit/test_x.py"
+   }
+  },
+  {
+   "repo": "apache/airflow",
+   "file": "AGENTS.md",
+   "line": 57,
+   "excerpt": "Format with ruff only: `prek run ruff-format --from-ref <target_branch>`",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/anthropic-sdk-typescript",
+   "file": "CLAUDE.md",
+   "line": 83,
+   "excerpt": "Most of this repository is generated from the OpenAPI spec, and hand-written code sits on ",
+   "label": "not_rule"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 116,
+   "excerpt": "A root-declared package that `core/` imports at runtime must also be named in all four bun",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/claude-agent-sdk-python",
+   "file": "CLAUDE.md",
+   "line": 77,
+   "excerpt": "Do not skip or weaken the check.",
+   "label": "judgement"
+  },
+  {
+   "repo": "All-Hands-AI/OpenHands",
+   "file": "AGENTS.md",
+   "line": 24,
+   "excerpt": "All pull requests must comply with `.agents/skills/custom-codereview-guide.md`, in additio",
+   "label": "judgement"
+  },
+  {
+   "repo": "withastro/astro",
+   "file": "AGENTS.md",
+   "line": 78,
+   "excerpt": "Exception: `@docs`-tagged JSDoc in `packages/astro/src/types/public/config.ts` and `packag",
+   "label": "not_rule"
+  },
+  {
+   "repo": "twentyhq/twenty",
+   "file": "CLAUDE.md",
+   "line": 14,
+   "excerpt": "Prefer event handlers over `useEffect` for state updates.",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 180,
+   "excerpt": "Out of the model's job. A step in `analyze` scans the text and, only if it passes, writes ",
+   "label": "not_rule"
+  },
+  {
+   "repo": "kubernetes/kubernetes",
+   "file": "AGENTS.md",
+   "line": 18,
+   "excerpt": "Keep changes focused and reviewable",
+   "label": "judgement"
+  },
+  {
+   "repo": "vercel/ai",
+   "file": "AGENTS.md",
+   "line": 237,
+   "excerpt": "Use `.optional()` unless `null` is meaningful",
+   "label": "judgement"
+  },
+  {
+   "repo": "grafana/grafana",
+   "file": "AGENTS.md",
+   "line": 155,
+   "excerpt": "For unary unified storage gRPC calls, handle the returned error using the guidance in `pkg",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/claude-code-action",
+   "file": "CLAUDE.md",
+   "line": 36,
+   "excerpt": "`action.yml` outputs reference step IDs: Outputs like `execution_file`, `branch_name`, `gi",
+   "label": "judgement"
+  },
+  {
+   "repo": "vllm-project/vllm",
+   "file": "AGENTS.md",
+   "line": 28,
+   "excerpt": "The submitting human must review every changed line and run relevant tests.",
+   "label": "judgement"
+  },
+  {
+   "repo": "documenso/documenso",
+   "file": "AGENTS.md",
+   "line": 78,
+   "excerpt": "Never narrate what the next line does (`// loop over the users`, `// return the result`)",
+   "label": "judgement"
+  },
+  {
+   "repo": "lobehub/lobe-chat",
+   "file": "AGENTS.md",
+   "line": 114,
+   "excerpt": "Before reviewing a PR / diff / branch change, read the deep-review skill.",
+   "label": "judgement"
+  },
+  {
+   "repo": "python/cpython",
+   "file": "AGENTS.md",
+   "line": 20,
+   "excerpt": "Do not auto-generate issues with AI tools.",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_command",
+    "match": [
+     "gh issue create --title x --body y"
+    ],
+    "nomatch": [
+     "gh issue view 3"
+    ]
+   }
+  },
+  {
+   "repo": "appwrite/appwrite",
+   "file": "AGENTS.md",
+   "line": 70,
+   "excerpt": "Follow apps/console/AGENTS.md for that app's agent guidance.",
+   "label": "judgement"
+  },
+  {
+   "repo": "n8n-io/n8n",
+   "file": "AGENTS.md",
+   "line": 428,
+   "excerpt": "Migration and upgrade paths: Existing users must have a clear, non-disruptive path forward",
+   "label": "judgement"
+  },
+  {
+   "repo": "vercel/ai",
+   "file": "AGENTS.md",
+   "line": 284,
+   "excerpt": "Use judgment to adapt based on scope and context.",
+   "label": "judgement"
+  },
+  {
+   "repo": "PostHog/posthog",
+   "file": "AGENTS.md",
+   "line": 185,
+   "excerpt": "Read Routing security fixes before you open a PR for any security fix: it defines \"severe\"",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 420,
+   "excerpt": "A genuinely-unreachable branch is annotated at the source, never waved through by lowering",
+   "label": "judgement"
+  },
+  {
+   "repo": "vercel/next.js",
+   "file": "AGENTS.md",
+   "line": 491,
+   "excerpt": "`app-page.ts` is a build template compiled by the user's bundler: Any `require()` in this ",
+   "label": "judgement"
+  },
+  {
+   "repo": "astral-sh/ruff",
+   "file": "AGENTS.md",
+   "line": 234,
+   "excerpt": "Try hard to avoid patterns that require `panic!`, `unreachable!`, `.unwrap()` or `.expect(",
+   "label": "judgement"
+  },
+  {
+   "repo": "twentyhq/twenty",
+   "file": "CLAUDE.md",
+   "line": 13,
+   "excerpt": "Named exports only. Functional components only.",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "export default function App() {}"
+    ],
+    "nomatch": [
+     "export function App() {}"
+    ],
+    "file": "packages/twenty-front/src/App.tsx"
+   }
+  },
+  {
+   "repo": "remix-run/react-router",
+   "file": "CLAUDE.md",
+   "line": 19,
+   "excerpt": "Always consult AGENTS.md when you need to:",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/anthropic-sdk-typescript",
+   "file": "CLAUDE.md",
+   "line": 60,
+   "excerpt": "Fixing one stream and not the other. `MessageStream` and `BetaMessageStream` are parallel.",
+   "label": "judgement"
+  },
+  {
+   "repo": "sst/opencode",
+   "file": "AGENTS.md",
+   "line": 90,
+   "excerpt": "Never use type-position `import(\"...\")` references such as `Schema.declare<import(\"@openco",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "type P = import(\"@opencode/plugin\").Plugin;"
+    ],
+    "nomatch": [
+     "import type { Plugin } from \"@opencode/plugin\";"
+    ],
+    "file": "packages/opencode/src/x.ts"
+   }
+  },
+  {
+   "repo": "home-assistant/core",
+   "file": "AGENTS.md",
+   "line": 49,
+   "excerpt": "Hardcoded `entity_id`s in tests are fine. If the same one is repeated, use a constant.",
+   "label": "judgement"
+  },
+  {
+   "repo": "pydantic/pydantic-ai",
+   "file": "AGENTS.md",
+   "line": 82,
+   "excerpt": "update the relevant agent skills when introducing a new feature or when a skill needs to r",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/anthropic-sdk-typescript",
+   "file": "CLAUDE.md",
+   "line": 254,
+   "excerpt": "Don't hide imports from bundlers with `webpackIgnore` comments, variable specifiers, or `e",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "const m = await import(/* webpackIgnore: true */ mod);"
+    ],
+    "nomatch": [
+     "const m = await import('./mod.js');"
+    ],
+    "file": "src/internal/shims.ts"
+   }
+  },
+  {
+   "repo": "sst/opencode",
+   "file": "AGENTS.md",
+   "line": 144,
+   "excerpt": "Keep helpers close to the code they support, below the main export when that improves read",
+   "label": "judgement"
+  },
+  {
+   "repo": "openai/openai-python",
+   "file": "AGENTS.md",
+   "line": 15,
+   "excerpt": "Keep build/publish jobs separate; grant `id-token: write` only to the trusted upload-only ",
+   "label": "judgement"
+  },
+  {
+   "repo": "block/goose",
+   "file": "AGENTS.md",
+   "line": 112,
+   "excerpt": "Simplicity: Don't make things optional that don't need to be - the compiler will enforce",
+   "label": "judgement"
+  },
+  {
+   "repo": "BerriAI/litellm",
+   "file": "AGENTS.md",
+   "line": 53,
+   "excerpt": "A translation or cost fix is proven on every request shape that reaches the changed decisi",
+   "label": "judgement"
+  },
+  {
+   "repo": "openai/openai-agents-python",
+   "file": "AGENTS.md",
+   "line": 61,
+   "excerpt": "Require docs/examples only when existing guidance becomes false, unsafe, or misleading; co",
+   "label": "judgement"
+  }
+ ]
+}

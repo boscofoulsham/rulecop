@@ -181,7 +181,13 @@ function fixtureObjects(name) {
 }
 
 test('claude transcript: tool_use blocks become ordered command/edit events with results', () => {
-  const { events, cwd } = eventsFromClaudeObjects(fixtureObjects('claude-session.jsonl'));
+  const all = eventsFromClaudeObjects(fixtureObjects('claude-session.jsonl'));
+  const { cwd } = all;
+  const events = all.events.filter((e) => e.kind !== 'message');
+  const messages = all.events.filter((e) => e.kind === 'message');
+  assert.equal(messages[0].role, 'user');
+  assert.match(messages[0].text, /PDF/);
+  assert.match(messages.at(-1).text, /^Done\./);
   assert.equal(cwd, '/repo');
   assert.deepEqual(
     events.map((e) => [e.kind, e.tool, e.command || e.path.replace('/repo/', '')]),
@@ -203,7 +209,10 @@ test('claude transcript: tool_use blocks become ordered command/edit events with
 });
 
 test('codex rollout: shell, exec_command and apply_patch become events', () => {
-  const { events, cwd } = eventsFromCodexObjects(fixtureObjects('codex-rollout.jsonl'));
+  const all = eventsFromCodexObjects(fixtureObjects('codex-rollout.jsonl'));
+  const { cwd } = all;
+  const events = all.events.filter((e) => e.kind !== 'message');
+  assert.equal(all.events.filter((e) => e.kind === 'message').length, 2);
   assert.equal(cwd, '/repo');
   assert.deepEqual(
     events.map((e) => [e.kind, e.command || e.path]),
