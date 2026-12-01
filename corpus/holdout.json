@@ -1,0 +1,539 @@
+{
+ "about": "Held-out sample: 60 rule-like lines drawn (seed 424242) after the heuristics were tuned on eval.json, excluding its lines, labelled from the text before looking at rulecop output. Same labels as eval.json.",
+ "labelled": "2026-12-01",
+ "items": [
+  {
+   "repo": "pydantic/pydantic-ai",
+   "file": "AGENTS.md",
+   "line": 64,
+   "excerpt": "Use `Agent.override()` primarily for temporary substitutions, especially in tests.",
+   "label": "judgement"
+  },
+  {
+   "repo": "duckdb/duckdb",
+   "file": "AGENTS.md",
+   "line": 471,
+   "excerpt": "Check function registration in catalog",
+   "label": "judgement"
+  },
+  {
+   "repo": "lobehub/lobe-chat",
+   "file": "AGENTS.md",
+   "line": 105,
+   "excerpt": "Leave all other locales to the daily CI workflow (`.github/workflows/auto-i18n.yml`), whic",
+   "label": "judgement"
+  },
+  {
+   "repo": "pytorch/pytorch",
+   "file": "CLAUDE.md",
+   "line": 234,
+   "excerpt": "Assume the reader has familiarity with PyTorch. They may not be the expert on the code tha",
+   "label": "judgement"
+  },
+  {
+   "repo": "grafana/grafana",
+   "file": "AGENTS.md",
+   "line": 22,
+   "excerpt": "Follow existing patterns in the surrounding code",
+   "label": "judgement"
+  },
+  {
+   "repo": "TanStack/router",
+   "file": "AGENTS.md",
+   "line": 27,
+   "excerpt": "For code changes, run affected packages' `test:unit`, `test:types`, and `test:eslint` wher",
+   "label": "checkable",
+   "expect": {
+    "type": "require_command",
+    "match": [
+     "pnpm test:unit",
+     "pnpm nx run @tanstack/react-router:test:unit"
+    ],
+    "nomatch": [
+     "pnpm build"
+    ]
+   }
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 135,
+   "excerpt": "`automated-security-fixes` can be re-enabled from the UI without a commit, so nothing in t",
+   "label": "not_rule"
+  },
+  {
+   "repo": "denoland/deno",
+   "file": "CLAUDE.md",
+   "line": 395,
+   "excerpt": "Add `[UNORDERED_START]`/`[UNORDERED_END]` for order-independent output",
+   "label": "judgement"
+  },
+  {
+   "repo": "astral-sh/ruff",
+   "file": "AGENTS.md",
+   "line": 18,
+   "excerpt": "Decide whether and how the change should appear in each changelog, then select appropriate",
+   "label": "judgement"
+  },
+  {
+   "repo": "sst/opencode",
+   "file": "AGENTS.md",
+   "line": 15,
+   "excerpt": "When attaching Playwright to a running desktop app, use `chromium.connectOverCDP(endpoint,",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/python-sdk",
+   "file": "AGENTS.md",
+   "line": 136,
+   "excerpt": "`# pragma: lax no cover` \u2014 excluded from coverage but not checked by `strict-no-cover`. Us",
+   "label": "not_rule"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 232,
+   "excerpt": "When a procedure changes, update the skill that owns it \u2014 not this file. Rules live here; ",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/servers",
+   "file": "AGENTS.md",
+   "line": 737,
+   "excerpt": "Registration: in `everything`, each feature area exports a `registerTools(server)` / `regi",
+   "label": "not_rule"
+  },
+  {
+   "repo": "rust-lang/rust",
+   "file": "AGENTS.md",
+   "line": 91,
+   "excerpt": "A change is trivial only when there is no meaningfully different way to write it or the al",
+   "label": "not_rule"
+  },
+  {
+   "repo": "openai/openai-node",
+   "file": "AGENTS.md",
+   "line": 12,
+   "excerpt": "Add a regression failing before and passing after the fix: compile-time for type errors; a",
+   "label": "checkable",
+   "expect": {
+    "type": "require_companion",
+    "when": [
+     "src/streaming.ts"
+    ],
+    "with": [
+     "tests/streaming.test.ts"
+    ]
+   }
+  },
+  {
+   "repo": "denoland/deno",
+   "file": "CLAUDE.md",
+   "line": 390,
+   "excerpt": "Update `.out` files if output format changed intentionally",
+   "label": "judgement"
+  },
+  {
+   "repo": "astral-sh/uv",
+   "file": "AGENTS.md",
+   "line": 21,
+   "excerpt": "NEVER perform builds with the release profile, unless asked or reproducing performance iss",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_command",
+    "match": [
+     "cargo build --release"
+    ],
+    "nomatch": [
+     "cargo build"
+    ]
+   }
+  },
+  {
+   "repo": "outline/outline",
+   "file": "AGENTS.md",
+   "line": 167,
+   "excerpt": "When replacing document content on the server, normalize with `withTrailingNode` and updat",
+   "label": "judgement"
+  },
+  {
+   "repo": "zed-industries/zed",
+   "file": "AGENTS.md",
+   "line": 12,
+   "excerpt": "Example: avoid `let _ = client.request(...).await?;` - use `client.request(...).await?;` i",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "    let _ = client.request(req).await?;"
+    ],
+    "nomatch": [
+     "    client.request(req).await?;"
+    ],
+    "file": "crates/collab/src/rpc.rs"
+   }
+  },
+  {
+   "repo": "langchain-ai/langchain",
+   "file": "AGENTS.md",
+   "line": 353,
+   "excerpt": "It only activates when `GITHUB_ACTIONS=true`, so local development is unaffected.",
+   "label": "not_rule"
+  },
+  {
+   "repo": "nodejs/node",
+   "file": "AGENTS.md",
+   "line": 13,
+   "excerpt": "No unreviewed automation: Automated pull requests must not be created without ongoing huma",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_command",
+    "match": [
+     "gh pr create --fill"
+    ],
+    "nomatch": [
+     "gh pr view 12"
+    ]
+   }
+  },
+  {
+   "repo": "All-Hands-AI/OpenHands",
+   "file": "AGENTS.md",
+   "line": 82,
+   "excerpt": "Extend an existing test file when it is a natural home; create a new file only when necess",
+   "label": "judgement"
+  },
+  {
+   "repo": "calcom/cal.com",
+   "file": "AGENTS.md",
+   "line": 61,
+   "excerpt": "PR 3: Add notification UI components",
+   "label": "not_rule"
+  },
+  {
+   "repo": "denoland/deno",
+   "file": "CLAUDE.md",
+   "line": 269,
+   "excerpt": "Add the command handler in `cli/tools/<command_name>.rs` or `cli/tools/<command_name>/mod.",
+   "label": "judgement"
+  },
+  {
+   "repo": "vercel/ai",
+   "file": "AGENTS.md",
+   "line": 329,
+   "excerpt": "Changeset: Describe what was broken and how it's fixed",
+   "label": "judgement"
+  },
+  {
+   "repo": "PostHog/posthog",
+   "file": "AGENTS.md",
+   "line": 35,
+   "excerpt": "Changed files only: `hogli test --changed`",
+   "label": "not_rule"
+  },
+  {
+   "repo": "openai/openai-agents-js",
+   "file": "AGENTS.md",
+   "line": 180,
+   "excerpt": "Inspect literal copied text for intact identifiers, references, and URL targets; remove ap",
+   "label": "judgement"
+  },
+  {
+   "repo": "sst/opencode",
+   "file": "AGENTS.md",
+   "line": 148,
+   "excerpt": "Add comments for non-obvious constraints and surprising behavior, not for obvious assignme",
+   "label": "judgement"
+  },
+  {
+   "repo": "rust-lang/rust",
+   "file": "AGENTS.md",
+   "line": 118,
+   "excerpt": "If no reviewer has been named, PAUSE and ask for the reviewer's name; \u201cJohn Doe is reviewi",
+   "label": "judgement"
+  },
+  {
+   "repo": "n8n-io/n8n",
+   "file": "AGENTS.md",
+   "line": 342,
+   "excerpt": "Deployment keys are never deleted \u2014 data encrypted with a key becomes unreadable without i",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/anthropic-sdk-typescript",
+   "file": "CLAUDE.md",
+   "line": 296,
+   "excerpt": "Split a large module by concern.",
+   "label": "judgement"
+  },
+  {
+   "repo": "zed-industries/zed",
+   "file": "AGENTS.md",
+   "line": 32,
+   "excerpt": "In GPUI tests, prefer GPUI executor timers over `smol::Timer::after(...)` when you need ti",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "    smol::Timer::after(Duration::from_millis(10)).await;"
+    ],
+    "nomatch": [
+     "    cx.background_executor().timer(d).await;"
+    ],
+    "file": "crates/gpui/src/test.rs"
+   }
+  },
+  {
+   "repo": "nodejs/node",
+   "file": "AGENTS.md",
+   "line": 29,
+   "excerpt": "All commits must be signed off by the human user using `Signed-off-by: Your Name <your@ema",
+   "label": "checkable",
+   "expect": {
+    "type": "commit_message",
+    "ok": [
+     "Fix crash\n\nSigned-off-by: Jane Doe <jane@example.org>"
+    ],
+    "bad": [
+     "Fix crash"
+    ]
+   }
+  },
+  {
+   "repo": "tldraw/tldraw",
+   "file": "AGENTS.md",
+   "line": 49,
+   "excerpt": "If an install stops with \"This repo uses pnpm. Run:\", run the commands it lists, in order.",
+   "label": "judgement"
+  },
+  {
+   "repo": "astral-sh/ruff",
+   "file": "AGENTS.md",
+   "line": 126,
+   "excerpt": "Write mdtests as readable, literate specifications, and minimize the context a reader must",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/python-sdk",
+   "file": "AGENTS.md",
+   "line": 83,
+   "excerpt": "Avoid `anyio.sleep()` with a fixed duration to wait for async operations. Instead:",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "    await anyio.sleep(0.1)"
+    ],
+    "nomatch": [
+     "    await event.wait()"
+    ],
+    "file": "tests/test_client.py"
+   }
+  },
+  {
+   "repo": "biomejs/biome",
+   "file": "AGENTS.md",
+   "line": 77,
+   "excerpt": "Annotate types only where the compiler can't infer them, such as the target of `collect()`",
+   "label": "judgement"
+  },
+  {
+   "repo": "pytorch/pytorch",
+   "file": "CLAUDE.md",
+   "line": 185,
+   "excerpt": "Don't amend unless asked. If the user asks you to work on a ghstack commit, leave changes ",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_command",
+    "match": [
+     "git commit --amend --no-edit"
+    ],
+    "nomatch": [
+     "git commit -m 'x'"
+    ]
+   }
+  },
+  {
+   "repo": "prisma/prisma",
+   "file": "AGENTS.md",
+   "line": 55,
+   "excerpt": "Don't reexport from one file in another, except in `exports/` folders.",
+   "label": "judgement"
+  },
+  {
+   "repo": "openai/openai-agents-python",
+   "file": "AGENTS.md",
+   "line": 6,
+   "excerpt": "Continue authorized local work through fixes, review, verification, and handoff. Stop only",
+   "label": "judgement"
+  },
+  {
+   "repo": "elastic/kibana",
+   "file": "AGENTS.md",
+   "line": 86,
+   "excerpt": "Do not target a component's internal DOM, internal or generated class names, or use `!impo",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_pattern",
+    "match": [
+     "  color: red !important;"
+    ],
+    "nomatch": [
+     "  color: red;"
+    ],
+    "file": "src/components/button.scss"
+   }
+  },
+  {
+   "repo": "modelcontextprotocol/servers",
+   "file": "AGENTS.md",
+   "line": 13,
+   "excerpt": "A rule that must never silently drop out of context goes here; a recipe that can be re-rea",
+   "label": "not_rule"
+  },
+  {
+   "repo": "zed-industries/zed",
+   "file": "AGENTS.md",
+   "line": 9,
+   "excerpt": "Propagate errors with `?` when the calling function should handle them",
+   "label": "judgement"
+  },
+  {
+   "repo": "BerriAI/litellm",
+   "file": "AGENTS.md",
+   "line": 45,
+   "excerpt": "Size alone never qualifies.",
+   "label": "not_rule"
+  },
+  {
+   "repo": "pytorch/pytorch",
+   "file": "CLAUDE.md",
+   "line": 189,
+   "excerpt": "Submitting. Run `ghstack` to submit. When only working on a single commit, use `ghstack --",
+   "label": "judgement"
+  },
+  {
+   "repo": "denoland/deno",
+   "file": "CLAUDE.md",
+   "line": 404,
+   "excerpt": "Check that test setup properly grants necessary permissions",
+   "label": "judgement"
+  },
+  {
+   "repo": "vitest-dev/vitest",
+   "file": "AGENTS.md",
+   "line": 85,
+   "excerpt": "`runInlineTests` writes files to a `vitest-test-<uuid>` directory under cwd, auto-adds an ",
+   "label": "not_rule"
+  },
+  {
+   "repo": "appwrite/appwrite",
+   "file": "AGENTS.md",
+   "line": 320,
+   "excerpt": "CI runs only the e2e lanes a change can affect, using `.github/ci/e2e.json`.",
+   "label": "not_rule"
+  },
+  {
+   "repo": "sst/opencode",
+   "file": "AGENTS.md",
+   "line": 215,
+   "excerpt": "Keep `SessionExecution` process-global and Session-ID based. Its local implementation owns",
+   "label": "judgement"
+  },
+  {
+   "repo": "vercel/next.js",
+   "file": "AGENTS.md",
+   "line": 178,
+   "excerpt": "Use `pnpm new-test` to generate new test suites - it creates proper structure with fixture",
+   "label": "judgement"
+  },
+  {
+   "repo": "duckdb/duckdb",
+   "file": "AGENTS.md",
+   "line": 447,
+   "excerpt": "All tests must pass before submitting PR (`make allunit`)",
+   "label": "checkable",
+   "expect": {
+    "type": "require_command",
+    "match": [
+     "make allunit"
+    ],
+    "nomatch": [
+     "make debug"
+    ]
+   }
+  },
+  {
+   "repo": "openai/openai-agents-python",
+   "file": "AGENTS.md",
+   "line": 104,
+   "excerpt": "Use native references: `#123` in this repository, `owner/repo#123` elsewhere; preserve `Fi",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 544,
+   "excerpt": "When you are waiting for something to finish, arm a notifier and stop.",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/anthropic-sdk-typescript",
+   "file": "CLAUDE.md",
+   "line": 211,
+   "excerpt": "Never tell failures apart by matching the text of an error. That text changes without noti",
+   "label": "judgement"
+  },
+  {
+   "repo": "TanStack/query",
+   "file": "AGENTS.md",
+   "line": 71,
+   "excerpt": "Update source JSDoc for changed public APIs and behavior. Cover defaults, return values, r",
+   "label": "judgement"
+  },
+  {
+   "repo": "modelcontextprotocol/inspector",
+   "file": "AGENTS.md",
+   "line": 698,
+   "excerpt": "Injection is a no-op when auth is disabled (`DANGEROUSLY_OMIT_AUTH`), and the global name ",
+   "label": "not_rule"
+  },
+  {
+   "repo": "pytorch/pytorch",
+   "file": "CLAUDE.md",
+   "line": 120,
+   "excerpt": "Do not invert `<`/`>`/`<=`/`>=` on floats: `not (a < b)` is not `a >= b` when a value is N",
+   "label": "judgement"
+  },
+  {
+   "repo": "anthropics/anthropic-sdk-typescript",
+   "file": "CLAUDE.md",
+   "line": 16,
+   "excerpt": "Describe a public type change in its doc comment and in its changelog line.",
+   "label": "judgement"
+  },
+  {
+   "repo": "vitest-dev/vitest",
+   "file": "AGENTS.md",
+   "line": 170,
+   "excerpt": "You MIGHT leave a comment if the line or a block of code deals with an edge case that is n",
+   "label": "judgement"
+  },
+  {
+   "repo": "getsentry/sentry-javascript",
+   "file": "AGENTS.md",
+   "line": 63,
+   "excerpt": "Always open PRs as draft.",
+   "label": "checkable",
+   "expect": {
+    "type": "forbid_command",
+    "match": [
+     "gh pr create --title x"
+    ],
+    "nomatch": [
+     "gh pr create --draft --title x"
+    ]
+   }
+  }
+ ]
+}

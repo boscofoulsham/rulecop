@@ -3,7 +3,8 @@
 //
 //   node scripts/corpus.js fetch            download corpus/manifest.json entries into .corpus-cache/
 //   node scripts/corpus.js measure [--csv f] heuristic coverage over the cached corpus
-//   node scripts/corpus.js eval              score against the hand-labelled sample in corpus/eval.json
+//   node scripts/corpus.js eval [--holdout]  score against the hand-labelled sample in corpus/eval.json
+//                                            (or the held-out one in corpus/holdout.json)
 //   node scripts/corpus.js build <list>     (maintainers) rebuild the manifest from "owner/repo FILE" lines
 //
 // The files belong to their repos and are not committed here; the manifest records the URL,
@@ -123,6 +124,15 @@ function satisfies(rule, expect) {
       return expect.when.every((m) => matchesAny(m, c.when)) && expect.with.every((m) => matchesAny(m, c.with));
     case 'max_file_lines':
       return c.max === expect.max;
+    case 'commit_message': {
+      const ok = (m) => {
+        const text = c.scope === 'subject' ? m.split('\n')[0] : m;
+        if (c.forbid && t(c.forbid, text)) return false;
+        if (c.require && !t(c.require, text)) return false;
+        return true;
+      };
+      return expect.ok.every(ok) && expect.bad.every((m) => !ok(m));
+    }
     default:
       return false;
   }
@@ -197,7 +207,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'));
     if (cmd === 'fetch') await fetchAll(manifest);
     else if (cmd === 'eval') {
-      const r = evaluateSample(JSON.parse(readFileSync(join(ROOT, 'corpus', 'eval.json'), 'utf8')));
+      const file = process.argv.includes('--holdout') ? 'holdout.json' : 'eval.json';
+      const r = evaluateSample(JSON.parse(readFileSync(join(ROOT, 'corpus', file), 'utf8')));
+      console.log(`corpus/${file}`);
       if (arg === '--details') for (const d of r.details) if (d[1] !== 'none' || d[0] === 'checkable') console.log(d.join('  ||  '));
       console.log(`sample: ${r.items} lines (${r.notRule} not rules, ${r.judgement} judgement, ${r.checkable} checkable)${r.missing ? `, ${r.missing} missing` : ''}`);
       console.log(`correct checks: ${r.correct}  -> coverage of real rules ${(r.coverage * 100).toFixed(1)}% (${r.correct}/${r.checkable + r.judgement}), of checkable rules ${(r.checkableRecall * 100).toFixed(1)}% (${r.correct}/${r.checkable})`);

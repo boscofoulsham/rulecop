@@ -63,9 +63,13 @@ const PHRASE_COMMANDS = [
   { re: /\bnpm\s+publish\b|\bpublish\b[^.]*\bnpm\b|\bpublish\s+(?:the\s+)?packages?\b/i, id: 'no-npm-publish', label: 'npm publish', pattern: String.raw`(?:^|[\s;&|(])(?:npm|pnpm|yarn)\s+publish\b` },
   { re: /\bpush\b[^.]*\b(?:directly\s+)?to\s+`?(?:main|master)`?/i, id: 'no-push-main', label: 'git push to main/master', pattern: String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:\S+:)?(?:main|master)\b)` },
   { re: /\bsudo\b/i, id: 'no-sudo', label: 'sudo', pattern: String.raw`(?:^|[\s;&|(])sudo\s` },
+  { re: /\bamend(?:ing|s)?\b|--amend\b/i, id: 'no-amend', label: 'git commit --amend', pattern: String.raw`\bgit\s+commit\b(?=[^;&|\n]*\s--amend\b)` },
+  { re: /\b(?:never|don'?t|do\s+not|must\s+not|not\s+permitted\s+to|not\s+allowed\s+to)\s+(?:\w+\s+){0,2}?(?:create|open|file|submit|raise)\w*\s+(?:a\s+|any\s+|new\s+)*(?:pull\s+requests?|PRs?)\b/i, id: 'no-gh-pr-create', label: 'gh pr create', pattern: String.raw`\bgh\s+pr\s+create\b` },
+  { re: /\b(?:never|don'?t|do\s+not|must\s+not|not\s+permitted\s+to|not\s+allowed\s+to)\s+(?:\w+\s+){0,2}?(?:create|open|file)\w*\s+(?:a\s+|any\s+|new\s+|github\s+)*(?:pull\s+requests?,?\s+(?:or\s+|and\s+)?|PRs?,?\s+(?:or\s+|and\s+)?)?(?:open\s+)?issues?\b|\bnot\s+permitted\s+to\s+create\s+pull\s+requests?,\s+open\s+issues?/i, id: 'no-gh-issue-create', label: 'gh issue create', pattern: String.raw`\bgh\s+issue\s+create\b` },
+  { re: /\brelease\s+(?:profile|builds?|mode)\b|\bcargo\s+build\s+--release\b/i, id: 'no-release-build', label: 'cargo --release', pattern: String.raw`\bcargo\s+(?:build|run|test|bench)\b(?=[^;&|\n]*\s(?:--release\b|--profile[\s=]release\b))` },
 ];
 
-const NEGATION = /\b(never|don'?t|do\s+not|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t|avoid|no|not\s+allowed|forbidden|prohibited|banned|not\s+permitted|off[- ]limits|under\s+no\s+circumstances|refrain\s+from|stop)\b/i;
+const NEGATION = /\b(never|don'?t|do\s+not|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t|avoid|no|not\s+allowed|forbidden|prohibited|banned|not\s+permitted|is\s+not\s+permitted|off[- ]limits|under\s+no\s+circumstances|refrain\s+from|stop)\b/i;
 const DIRECTIVE = /\b(always|never|must|should|make\s+sure|ensure|prefer|only|required?|need\s+to|remember\s+to|be\s+sure\s+to|don'?t|do\s+not|avoid|forbidden)\b/i;
 const IMPERATIVE_START = /^(use|run|keep|write|add|put|prefer|avoid|never|always|don'?t|do\s+not|no|make|ensure|check|follow|leave|commit|name|place|import|call|return|test|lint|format|wrap|treat|ask|update|edit|create|delete|remove|push|publish|install|document|validate|log|handle|store|read|explain|describe|include|mention|summari[sz]e|list|show|tell|be|stay|think|plan|double-check|verify|review|match|mirror|reuse|stick|limit|split|group|sort|declare|define|throw|catch|annotate|type|comment|rebase|squash|branch|open|close|merge|pin|bump|tag|stop|only)\b/i;
 const LEADING_CLAUSE = /^(?:when|if|before|after|once|while|unless|whenever|for)\b[^,]{0,120},\s*/i;
@@ -309,7 +313,7 @@ export function commandPattern(code, { anchored = false } = {}) {
 // ---- project command inference ---------------------------------------------
 
 export function projectCommands(root) {
-  const out = {};
+  const out = { scripts: new Set() };
   const pkgPath = join(root, 'package.json');
   if (existsSync(pkgPath)) {
     let scripts = {};
@@ -318,6 +322,7 @@ export function projectCommands(root) {
     } catch {
       scripts = {};
     }
+    for (const k of Object.keys(scripts)) out.scripts.add(k);
     const pick = (names) => names.find((n) => scripts[n]);
     const mk = (name) => {
       const body = String(scripts[name] || '');
@@ -452,6 +457,11 @@ function detectBranch(full, codes, negated, prev) {
   return checks;
 }
 
+function detectDraftPr(full) {
+  if (!/\b(?:open|create|submit|raise)\w*\s+(?:all\s+|every\s+|new\s+)?(?:pull\s+requests?|PRs?)\s+(?:as\s+(?:a\s+)?)?drafts?\b|\bPRs?\s+(?:must|should)\s+(?:be\s+)?(?:opened\s+as\s+)?drafts?\b/i.test(full)) return [];
+  return [{ id: 'draft-prs', check: { type: 'forbid_command', pattern: String.raw`\bgh\s+pr\s+create\b(?![^;&|\n]*\s(?:--draft|-d)\b)` } }];
+}
+
 function detectPush(full, codes, negated) {
   if (!negated || !/\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|no|avoid)\b[^.;]{0,30}\b(?:force[- ])?push/i.test(full)) return [];
   const checks = [];
@@ -480,6 +490,7 @@ function detectPreference(full, codes) {
   const res = [
     new RegExp(String.raw`\x60([^\x60]+)\x60\s*,?\s*(?:\(?not|instead\s+of|rather\s+than|over)\s+\x60([^\x60]+)\x60` + tail, 'gi'),
     new RegExp(String.raw`\b(?:use|prefer|call|import|run)\s+\x60([^\x60]+)\x60[^.;]{0,60}?\b(?:instead\s+of|rather\s+than|not|over)\s+\x60([^\x60]+)\x60` + tail, 'gi'),
+    new RegExp(String.raw`\b(?:prefer|use)\b()[^.;\x60]{1,60}?\b(?:over|instead\s+of|rather\s+than)\s+\x60([^\x60]+)\x60` + tail, 'gi'),
   ];
   const seen = new Set();
   for (const re of res) {
@@ -526,20 +537,26 @@ function detectRequiredCommands(unit, full, plain, project, codes) {
     return { checks };
   }
 
-  const cond = reqText.match(COND_CHANGE) || plain.match(/^([\w /&-]{3,40}?)\s+changes?:/i);
+  const prose = reqText.replace(/`[^`]*`/g, '`code`');
+  const cond = prose.match(COND_CHANGE) || plain.match(/^([\w /&-]{3,40}?)\s+changes?:/i) || prose.match(/^\s*for\s+([\w /&-]{1,40}?)\s+changes?\b/i);
   const passCode = [...reqText.matchAll(/\bpass(?:es)?\s+`([^`]+)`/gi)].map((m) => m[1]).filter(isCommandLike);
-  const wants = (RUN_VERB.test(reqText) && (FINISH_CTX.test(reqText) || cond)) || /^\s*always\s+run\b/i.test(plain) || MUST_PASS.test(reqText) || passCode.length;
+  const codePasses = /`code`\s+(?:still\s+)?(?:passes|pass|succeeds|is\s+clean|is\s+green)\b/i.test(prose) && (FINISH_CTX.test(prose) || /\b(?:make\s+sure|ensure|verify|must|should|always)\b/i.test(prose));
+  const wants = (RUN_VERB.test(prose) && (FINISH_CTX.test(prose) || cond)) || /^\s*always\s+run\b/i.test(plain) || MUST_PASS.test(prose) || codePasses || passCode.length;
   if (!wants) return { checks };
   const mustSucceed = /\bpass(?:es|ing)?\b|\bgreen\b|\bsucceed|\bno\s+(?:errors|warnings)\b|\bfix\s+(?:any|all)\s+\w*\s*(?:errors|warnings|failures)\b/i.test(reqText);
   const whenChanged = cond ? conditionGlobs(cond[1]) : [];
   // commands from the clauses that carry the requirement, else the unit's subject command
-  const reqClauses = clauseList(reqText).filter((c) => RUN_VERB.test(c) || MUST_PASS.test(c) || /\bpass(?:es)?\s+`/i.test(c) || FINISH_CTX.test(c));
-  let cmdCodes = [...new Set([...reqClauses.flatMap((c) => codeSpans(c)), ...passCode])].filter(isCommandLike);
+  const bare = (c) => c.replace(/`[^`]*`/g, '`code`');
+  const reqClauses = clauseList(reqText).filter((c) => RUN_VERB.test(bare(c)) || MUST_PASS.test(bare(c)) || /\bpass(?:es)?\s+`/i.test(c) || FINISH_CTX.test(bare(c)));
+  const scriptLike = (c) => /^[a-z][\w-]*:[\w:-]+$/.test(c) || (project.scripts && project.scripts.has(c));
+  let cmdCodes = [...new Set([...reqClauses.flatMap((c) => codeSpans(c)), ...passCode])].filter((c) => isCommandLike(c) || scriptLike(c));
   if (!cmdCodes.length && reqClauses.some((c) => /\brun\s+(?:it|this|that|them)\b/i.test(c))) cmdCodes = codeSpans(reqText).filter(isCommandLike).slice(0, 1);
   for (const c of cmdCodes) {
     const pm = c.trim().match(PM_SCRIPT);
     const id = pm && !pm[2].startsWith('-') ? `run-${slug(pm[2])}` : `run-${slug(c)}`;
-    checks.push({ id, check: { type: 'require_command', pattern: commandPattern(c), label: c, must_succeed: mustSucceed || passCode.includes(c), ...(whenChanged.length ? { when_changed: whenChanged } : {}) } });
+    // a bare script name (`test:unit`) runs through any package manager or task runner
+    const pattern = !isCommandLike(c) ? String.raw`(?:^|[\s;&|(:])${escapeRegex(c)}(?![\w:-])` : commandPattern(c);
+    checks.push({ id, check: { type: 'require_command', pattern, label: c, must_succeed: mustSucceed || passCode.includes(c), ...(whenChanged.length ? { when_changed: whenChanged } : {}) } });
   }
   if (!cmdCodes.length) {
     const kwText = reqClauses.join(' ');
@@ -679,6 +696,7 @@ function classify(unit, project) {
     ...detectCommitMessage(full, codes, negated),
     ...detectBranch(full, codes, negated, unit.prev),
     ...detectPush(full, codes, negated),
+    ...detectDraftPr(full),
     ...detectPreference(full, codes),
     ...detectCompanion(full, codes, negated),
     ...detectMaxLines(full),
@@ -741,9 +759,13 @@ function codeCheck(code, text) {
       },
     };
   }
-  let pattern = escapeRegex(code);
-  if (/^[A-Za-z_$]/.test(code)) pattern = String.raw`\b` + pattern;
-  if (/[A-Za-z0-9_$]$/.test(code)) pattern += String.raw`\b`;
+  // `fn()` and `fn(...)` name a call, not a call with no arguments; "..." stands for anything
+  const lit = code.replace(/\((?:\.\.\.|…)?\)\s*$/, '(');
+  let pattern = escapeRegex(lit)
+    .replace(/\\\((?:\\\.\\\.\\\.|…)\\\)/g, String.raw`\([^)]*\)`)
+    .replace(/\\\.\\\.\\\.|…/g, '.*?');
+  if (/^[A-Za-z_$]/.test(lit)) pattern = String.raw`\b` + pattern;
+  if (/[A-Za-z0-9_$]$/.test(lit)) pattern += String.raw`\b`;
   return {
     id: `no-${slug(code)}`,
     check: { type: 'forbid_pattern', pattern, paths: scoped(langGlobs(text) || SOURCE_GLOBS, scopePrefix(text)), ...(tests ? { exclude: TEST_EXCLUDES } : {}) },
