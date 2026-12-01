@@ -1,0 +1,44 @@
+{
+  "name": "rulecop",
+  "version": "0.1.0",
+  "description": "Check whether your coding agent actually followed the rules in CLAUDE.md, AGENTS.md and GEMINI.md, and block it when it didn't.",
+  "type": "module",
+  "bin": {
+    "rulecop": "bin/rulecop.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boscofoulsham/rulecop.git"
+  },
+  "homepage": "https://github.com/boscofoulsham/rulecop#readme",
+  "bugs": "https://github.com/boscofoulsham/rulecop/issues",
+  "keywords": [
+    "claude-code",
+    "claude-md",
+    "agents-md",
+    "gemini-md",
+    "codex",
+    "coding-agent",
+    "hooks",
+    "compliance",
+    "ai-agents",
+    "lint"
+  ],
+  "author": "Bosco Foulsham",
+  "license": "MIT",
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}
