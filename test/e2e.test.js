@@ -1,5 +1,14 @@
 // End-to-end: run the real CLI against a temp git repo built from the fixtures
 // (test/fixtures/repo + after/) and the fixture agent sessions.
+//
+// test/fixtures/claude-session.jsonl is shaped on Claude Code 2.1.x transcripts: envelope fields
+// (parentUuid, isSidechain, userType, cwd, sessionId, version, gitBranch, uuid, timestamp), assistant
+// tool_use blocks, user tool_result blocks with toolUseResult, file-history-snapshot lines. Sources:
+//   https://code.claude.com/docs/en/claude-directory (location, contents)
+//   https://code.claude.com/docs/en/hooks (tool_input fields, blocked-call error text)
+//   https://frederick-douglas-pearce.github.io/blog/2026/reading-a-claude-code-session-line-by-line/
+//   https://meksys-dev.github.io/mekara/docs/dependencies/claude-cli/jsonl-schema
+// test/fixtures/codex-rollout.jsonl follows the third-party write-ups cited in src/transcripts/codex.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
