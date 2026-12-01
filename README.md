@@ -199,7 +199,7 @@ CI has no agent session, so only the diff-based rules (patterns and paths) are c
 - The default diff is your whole working tree, so your own uncommitted changes are checked along with the agent's.
 - Command rules match the command text. A forbidden command hidden inside a script (`npm run deploy` that force-pushes) isn't seen, and a forbidden command quoted in a commit message is flagged.
 - Edits the agent makes through Bash (`sed -i`, `echo >`) don't count as edits for "run the tests after your last edit". The changed file still shows up in the diff checks.
-- Hooks are a guardrail, not a sandbox. An agent that is set on getting around a rule can find a command the pattern doesn't match.
+- Hooks are a guardrail, not a sandbox. An agent that is set on getting around a rule can find a command the pattern doesn't match. If the hook itself can't run (no network for `npx`, a crash), the agents treat that as a non-blocking error and the tool call goes ahead.
 
 ## Development
 
