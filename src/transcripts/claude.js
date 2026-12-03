@@ -77,7 +77,8 @@ const COMMAND_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /**
  * Normalise a Claude Code transcript into ordered events.
- * Event: { kind: 'command'|'edit', tool, command?, path?, newText?, ts, id, result? }
+ * Event: { kind: 'command'|'edit', tool, command?, path?, oldText?, newText?, ts, id, result? }
+ * oldText is set for Edit/MultiEdit (old_string), so only the lines the agent changed count as added.
  */
 export function parseClaudeTranscript(path) {
   const objects = parseLines(readFileSync(path, 'utf8'));
@@ -114,10 +115,10 @@ export function eventsFromClaudeObjects(objects) {
         if (COMMAND_TOOLS.has(block.name) && typeof input.command === 'string') {
           ev = { ...base, kind: 'command', command: input.command };
         } else if (block.name === 'Edit' && input.file_path) {
-          ev = { ...base, kind: 'edit', path: input.file_path, newText: input.new_string ?? '' };
+          ev = { ...base, kind: 'edit', path: input.file_path, oldText: input.old_string ?? '', newText: input.new_string ?? '' };
         } else if (block.name === 'MultiEdit' && input.file_path) {
           // older Claude Code versions
-          ev = { ...base, kind: 'edit', path: input.file_path, newText: (input.edits || []).map((e) => e.new_string || '').join('\n') };
+          ev = { ...base, kind: 'edit', path: input.file_path, oldText: (input.edits || []).map((e) => e.old_string || '').join('\n'), newText: (input.edits || []).map((e) => e.new_string || '').join('\n') };
         } else if (block.name === 'Write' && input.file_path) {
           ev = { ...base, kind: 'edit', path: input.file_path, newText: input.content ?? '' };
         } else if (block.name === 'NotebookEdit' && (input.notebook_path || input.file_path)) {

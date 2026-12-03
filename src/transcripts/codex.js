@@ -157,7 +157,7 @@ export function eventsFromCodexObjects(objects) {
       }
       const cmd = commandFromArgs(p.name, args);
       if (cmd && /^\s*apply_patch\b/.test(cmd)) {
-        for (const f of parseApplyPatch(cmd)) events.push({ ...base, kind: 'edit', tool: 'apply_patch', path: f.path, newText: f.added.join('\n') });
+        for (const f of parseApplyPatch(cmd)) events.push({ ...base, kind: 'edit', tool: 'apply_patch', path: f.path, newText: f.added.join('\n'), addedOnly: true });
       } else if (cmd) {
         events.push({ ...base, kind: 'command', tool: p.name, command: cmd });
       }
@@ -165,7 +165,7 @@ export function eventsFromCodexObjects(objects) {
       const cmd = commandFromArgs('local_shell', { command: p.action.command });
       if (cmd) events.push({ ...base, kind: 'command', tool: 'local_shell', command: cmd });
     } else if (p.type === 'custom_tool_call' && p.name === 'apply_patch') {
-      for (const f of parseApplyPatch(p.input || '')) events.push({ ...base, kind: 'edit', tool: 'apply_patch', path: f.path, newText: f.added.join('\n') });
+      for (const f of parseApplyPatch(p.input || '')) events.push({ ...base, kind: 'edit', tool: 'apply_patch', path: f.path, newText: f.added.join('\n'), addedOnly: true });
     } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
       outputs.set(p.call_id, p.output);
     }

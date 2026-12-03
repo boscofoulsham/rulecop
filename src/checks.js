@@ -1,7 +1,8 @@
 import { relative, isAbsolute } from 'node:path';
 import { matchesAny, normalizePath } from './glob.js';
-import { readWorkingFile, readBaseFile } from './git.js';
+import { readWorkingFile, readBaseFile, commitBefore } from './git.js';
 import { commitMessagesFromCommand } from './shell.js';
+import { timedTest } from './regex-safety.js';
 
 // A tool call that never ran: refused by a hook (ours or another) or by the user.
 // Claude Code puts the hook's reason / the refusal into the tool_result with is_error: true
@@ -49,6 +50,43 @@ function fileInScope(path, check) {
   return matchesAny(path, check.paths) && !(check.exclude && check.exclude.length && matchesAny(path, check.exclude));
 }
 
+function lines(text) {
+  return String(text ?? '').split(/\r?\n/);
+}
+
+/** Lines in `after` that aren't in `before` (multiset, compared trimmed). */
+export function addedLines(before, after) {
+  const pool = new Map();
+  for (const l of lines(before)) pool.set(l.trim(), (pool.get(l.trim()) || 0) + 1);
+  const out = [];
+  for (const l of lines(after)) {
+    const k = l.trim();
+    const n = pool.get(k) || 0;
+    if (n > 0) pool.set(k, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+// The commit HEAD pointed at when the session started, so a Write over an existing file can be
+// compared with what the file held before the agent touched it.
+function sessionBase(ctx) {
+  if (ctx._sessionBase !== undefined) return ctx._sessionBase;
+  const first = ctx.transcript && ctx.transcript.events.find((e) => e.ts);
+  ctx._sessionBase = first ? commitBefore(ctx.root, first.ts) : null;
+  return ctx._sessionBase;
+}
+
+/** The lines an edit event added. Edit carries old_string/new_string; apply_patch only the + lines. */
+export function agentAddedLines(ev, repoPath, ctx) {
+  if (ev.addedOnly) return lines(ev.newText);
+  if (ev.oldText !== undefined && ev.oldText !== null) return addedLines(ev.oldText, ev.newText);
+  // a Write: everything is new unless the file existed before the session
+  const base = ctx ? sessionBase(ctx) : null;
+  const before = base ? readBaseFile(ctx.root, base, repoPath) : null;
+  return before == null ? lines(ev.newText) : addedLines(before, ev.newText);
+}
+
 function forbidPattern(rule, ctx) {
   const { check } = rule;
   const evidence = [];
@@ -62,8 +100,9 @@ function forbidPattern(rule, ctx) {
       if (check.regex.test(a.text)) evidence.push({ where: `${f.path}:${a.line}`, what: oneLine(a.text) });
     }
   }
-  // Edits the agent made that are no longer in the diff (e.g. already committed): only count
-  // lines that are still in the file today, so code the agent later removed isn't flagged.
+  // Edits the agent made that are no longer in the diff (e.g. already committed): only lines the
+  // agent added (not the unchanged context an Edit carries, not what a Write kept from the old
+  // file), and only if they are still in the file today, so code the agent later removed isn't flagged.
   if (ctx.transcript) {
     const seen = new Set(evidence.map((e) => `${e.where}`));
     for (const ev of ctx.transcript.events) {
@@ -73,7 +112,7 @@ function forbidPattern(rule, ctx) {
       const current = readWorkingFile(ctx.root, path);
       if (current == null) continue;
       const curLines = current.split('\n');
-      for (const line of String(ev.newText).split('\n')) {
+      for (const line of agentAddedLines(ev, path, ctx)) {
         check.regex.lastIndex = 0;
         if (!line.trim() || !check.regex.test(line)) continue;
         const idx = curLines.findIndex((l) => l.trim() === line.trim());
@@ -212,10 +251,16 @@ function maxFileLines(rule, ctx) {
   return pass(rule, scanned ? `${scanned} changed file${scanned === 1 ? '' : 's'} within ${check.max} lines` : 'no matching changed files');
 }
 
+const GIT_SUBJECT = /^(?:Merge (?:branch|branches|pull request|remote-tracking branch|tag|commit) |Merge [0-9a-f]{7,40}|Merged? in |Revert "|(?:fixup|squash|amend)! )/;
+
+function gitGenerated(m) {
+  return m.merge || GIT_SUBJECT.test(m.message);
+}
+
 function commitMessage(rule, ctx) {
   const { check } = rule;
   const msgs = [];
-  for (const c of ctx.diff.commits || []) msgs.push({ where: `commit ${c.sha}`, message: c.message });
+  for (const c of ctx.diff.commits || []) msgs.push({ where: `commit ${c.sha}`, message: c.message, merge: c.parents > 1 });
   if (ctx.transcript) {
     for (const ev of ctx.transcript.events) {
       if (ev.kind !== 'command' || notExecuted(ev) || (ev.result && ev.result.isError)) continue;
@@ -234,7 +279,9 @@ function commitMessage(rule, ctx) {
       const hit = text.match(check.forbid);
       if (hit) evidence.push({ where: m.where, what: `has "${oneLine(hit[0], 60)}": ${oneLine(m.message.split('\n')[0], 60)}` });
     }
-    if (check.require) {
+    // git writes merge and revert subjects itself, and fixup!/squash! commits get folded away;
+    // commitlint skips the same ones by default (https://commitlint.js.org/reference/configuration.html)
+    if (check.require && !gitGenerated(m)) {
       check.require.lastIndex = 0;
       if (!check.require.test(text)) evidence.push({ where: m.where, what: `doesn't match /${check.pattern}/: ${oneLine(m.message.split('\n')[0], 60)}` });
     }
@@ -262,6 +309,10 @@ function protectPath(rule, ctx) {
     if (matchesAny(f.path, check.paths)) {
       seen.add(f.path);
       evidence.push({ where: f.path, what: `${f.status} (${ctx.diff.label})` });
+    } else if (f.status === 'renamed' && f.oldPath && matchesAny(f.oldPath, check.paths)) {
+      // moving a protected file out of its folder changes it too
+      seen.add(f.oldPath);
+      evidence.push({ where: f.oldPath, what: `moved to ${f.path} (${ctx.diff.label})` });
     }
   }
   if (ctx.transcript) {
@@ -320,20 +371,30 @@ export function fixable(result) {
 
 // ---- single tool call checks, used by the PreToolUse hook --------------------
 
-export function commandViolations(config, command) {
+// What the hooks may enforce: only rules a person confirmed (`confirmed: true`), never warn-level ones.
+// `init`'s output is a guess until someone has read it.
+export function enforcedByHooks(rule) {
+  return !!(rule.check && rule.confirmed === true && rule.check.level !== 'warn');
+}
+
+/** forbid_command rules the command breaks. Regexes run with a time limit; one that runs out is skipped. */
+export function commandViolations(config, command, { onSlow } = {}) {
   const out = [];
   for (const rule of config.rules) {
-    if (!rule.check || rule.check.type !== 'forbid_command') continue;
-    rule.check.regex.lastIndex = 0;
-    if (rule.check.regex.test(command)) out.push(rule);
+    if (!enforcedByHooks(rule) || rule.check.type !== 'forbid_command') continue;
+    const hit = timedTest(rule.check.regex, command);
+    if (hit === null && onSlow) onSlow(rule);
+    if (hit) out.push(rule);
   }
   return out;
 }
 
-export function pathViolations(config, repoPath) {
+/** protect_path rules an edit to repoPath breaks. isNew: the file doesn't exist yet (for only_new_files). */
+export function pathViolations(config, repoPath, { isNew = true } = {}) {
   const out = [];
   for (const rule of config.rules) {
-    if (!rule.check || rule.check.type !== 'protect_path') continue;
+    if (!enforcedByHooks(rule) || rule.check.type !== 'protect_path') continue;
+    if (rule.check.onlyNewFiles && !isNew) continue;
     if (matchesAny(repoPath, rule.check.paths)) out.push(rule);
   }
   return out;

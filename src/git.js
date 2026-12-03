@@ -4,19 +4,71 @@ import { join } from 'node:path';
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
+/** A git failure the user can act on; printed without a stack trace. */
+export class GitError extends Error {}
+
+const MAX_BUFFER = 64 * 1024 * 1024;
+
 function git(cwd, args, { allowFail = false } = {}) {
   try {
     return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: MAX_BUFFER,
     });
   } catch (err) {
+    if (err && err.code === 'ENOBUFS') {
+      throw new GitError(`git ${args[0]} printed more than ${MAX_BUFFER / 1024 / 1024} MB; the change is too big for rulecop to read in one go. Check a smaller range (--last-commit, --base) or commit generated files separately.`);
+    }
     if (allowFail) return null;
     const msg = (err.stderr || err.message || '').toString().trim();
-    throw new Error(`git ${args.join(' ')} failed: ${msg}`);
+    throw new GitError(`git ${args.join(' ')} failed: ${msg}`);
   }
+}
+
+/**
+ * A path as git prints it in diff headers. Names with a space get a trailing TAB on the ---/+++
+ * lines; names with a tab, newline, quote, backslash or control character are C-quoted:
+ * "a/my\tfile" (https://git-scm.com/docs/git-config#Documentation/git-config.txt-corequotePath).
+ */
+export function unquoteGitPath(raw) {
+  let s = String(raw).replace(/\t$/, '').replace(/\r$/, '');
+  if (!(s.length >= 2 && s.startsWith('"') && s.endsWith('"'))) return s;
+  s = s.slice(1, -1);
+  const bytes = [];
+  const esc = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c !== '\\') {
+      bytes.push(...Buffer.from(c, 'utf8'));
+      continue;
+    }
+    const n = s[i + 1];
+    if (/[0-7]/.test(n || '') && /^[0-7]{3}/.test(s.slice(i + 1, i + 4))) {
+      bytes.push(parseInt(s.slice(i + 1, i + 4), 8));
+      i += 3;
+    } else if (n in esc) {
+      bytes.push(esc[n]);
+      i += 1;
+    } else {
+      bytes.push(92);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+const QUOTED = String.raw`"(?:[^"\\]|\\.)*"`;
+// quoted names first, then "a/<name> b/<name>" (for an unquoted name with spaces, the last " b/" splits it)
+const DIFF_GIT = [
+  new RegExp(String.raw`^diff --git (${QUOTED}) (${QUOTED})$`),
+  new RegExp(String.raw`^diff --git (${QUOTED}) (b/.*)$`),
+  new RegExp(String.raw`^diff --git (a/.*) (${QUOTED})$`),
+  /^diff --git (a\/.*) (b\/.*)$/,
+];
+
+function stripPrefix(p, prefix) {
+  return p.startsWith(prefix) ? p.slice(prefix.length) : p;
 }
 
 export function repoRoot(cwd) {
@@ -40,10 +92,10 @@ export function parseUnifiedDiff(text) {
     if (raw.startsWith('diff --git ')) {
       cur = { path: null, oldPath: null, status: 'modified', added: [], binary: false };
       files.push(cur);
-      const m = raw.match(/^diff --git a\/(.*) b\/(.*)$/);
+      const m = DIFF_GIT.map((re) => raw.match(re)).find(Boolean);
       if (m) {
-        cur.oldPath = m[1];
-        cur.path = m[2];
+        cur.oldPath = stripPrefix(unquoteGitPath(m[1]), 'a/');
+        cur.path = stripPrefix(unquoteGitPath(m[2]), 'b/');
       }
       continue;
     }
@@ -51,16 +103,16 @@ export function parseUnifiedDiff(text) {
     if (raw.startsWith('new file mode')) cur.status = 'added';
     else if (raw.startsWith('deleted file mode')) cur.status = 'deleted';
     else if (raw.startsWith('rename to ')) {
-      cur.path = raw.slice('rename to '.length);
+      cur.path = unquoteGitPath(raw.slice('rename to '.length));
       cur.status = 'renamed';
-    } else if (raw.startsWith('rename from ')) cur.oldPath = raw.slice('rename from '.length);
+    } else if (raw.startsWith('rename from ')) cur.oldPath = unquoteGitPath(raw.slice('rename from '.length));
     else if (raw.startsWith('Binary files')) cur.binary = true;
     else if (raw.startsWith('+++ ')) {
-      const p = raw.slice(4);
-      if (p !== '/dev/null') cur.path = p.replace(/^b\//, '');
+      const p = unquoteGitPath(raw.slice(4));
+      if (p !== '/dev/null') cur.path = stripPrefix(p, 'b/');
     } else if (raw.startsWith('--- ')) {
-      const p = raw.slice(4);
-      if (p !== '/dev/null') cur.oldPath = p.replace(/^a\//, '');
+      const p = unquoteGitPath(raw.slice(4));
+      if (p !== '/dev/null') cur.oldPath = stripPrefix(p, 'a/');
     } else if (raw.startsWith('@@')) {
       const m = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       newLine = m ? Number(m[1]) : 0;
@@ -146,7 +198,7 @@ export function collectDiff(root, mode = 'working') {
 }
 
 function commitMessages(root, range, max = null) {
-  const args = ['log', '--format=%H%x00%B%x1e', range];
+  const args = ['log', '--format=%H%x00%P%x00%B%x1e', range];
   if (max) args.splice(1, 0, `-${max}`);
   const out = git(root, args, { allowFail: true }) || '';
   return out
@@ -154,8 +206,8 @@ function commitMessages(root, range, max = null) {
     .map((c) => c.replace(/^\n/, ''))
     .filter((c) => c.includes('\0'))
     .map((c) => {
-      const [sha, message] = c.split('\0');
-      return { sha: sha.slice(0, 7), message: message.trim() };
+      const [sha, parents, message] = c.split('\0');
+      return { sha: sha.slice(0, 7), parents: parents.trim() ? parents.trim().split(/\s+/).length : 0, message: message.trim() };
     });
 }
 
@@ -173,4 +225,11 @@ export function readWorkingFile(root, relPath) {
   } catch {
     return null;
   }
+}
+
+/** The commit HEAD's history had at a time (ISO timestamp), or null. */
+export function commitBefore(root, ts) {
+  if (!ts || !hasCommit(root, 'HEAD')) return null;
+  const out = git(root, ['rev-list', '-1', `--before=${ts}`, 'HEAD'], { allowFail: true });
+  return out && out.trim() ? out.trim() : null;
 }
