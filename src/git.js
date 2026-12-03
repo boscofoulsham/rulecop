@@ -233,3 +233,27 @@ export function commitBefore(root, ts) {
   const out = git(root, ['rev-list', '-1', `--before=${ts}`, 'HEAD'], { allowFail: true });
   return out && out.trim() ? out.trim() : null;
 }
+
+/**
+ * The folder git runs this repo's hooks from, and the top of its work tree, as absolute paths:
+ * { top, hooks }, or null (not a repo, git missing or older than 2.31). `--git-path hooks` reads
+ * the configured core.hooksPath (else <git dir>/hooks, shared by worktrees). Config passed in the
+ * environment (GIT_CONFIG_*) is left out, so this is the repo's own setting.
+ */
+export function gitHooksFolder(cwd) {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^GIT_CONFIG/.test(k)) delete env[k];
+  try {
+    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-path', 'hooks'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    });
+    const [top, hooks] = out.split(/\r?\n/);
+    return top && hooks ? { top, hooks } : null;
+  } catch {
+    return null;
+  }
+}
