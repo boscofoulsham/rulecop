@@ -6,12 +6,31 @@ import { matchesAny } from './glob.js';
 
 let ctx = null;
 
+const cpuMs = (u) => (u.user + u.system) / 1000;
+
 /**
  * regex.test(text) with a time limit. Returns true/false, or null if it ran out of time.
  * JavaScript can't interrupt a running regex itself; vm's timeout can (V8 checks for
  * interrupts while backtracking). Costs about half a millisecond per call.
+ *
+ * vm's timeout is wall-clock time, so a process that is starved of CPU (a busy machine, a
+ * parallel test run, a suspended laptop) can time out on a trivial regex. A timeout only counts
+ * if the process actually spent at least half the budget on the CPU; otherwise it is retried
+ * with twice the budget, up to 3 attempts (at most 7x `ms` in all). A genuinely slow regex
+ * burns its budget on the first attempt, so on an idle machine it costs no extra time.
  */
-export function timedTest(regex, text, ms = 250) {
+export function timedTest(regex, text, ms = 250, { cpuUsage = process.cpuUsage } = {}) {
+  let budget = ms;
+  for (let attempt = 1; ; attempt++) {
+    const before = cpuUsage();
+    const hit = runWithTimeout(regex, text, budget);
+    if (hit !== null) return hit;
+    if (attempt >= 3 || cpuMs(cpuUsage(before)) >= budget / 2) return null;
+    budget *= 2;
+  }
+}
+
+function runWithTimeout(regex, text, ms) {
   if (!ctx) ctx = vm.createContext({});
   ctx.re = regex;
   ctx.s = text;

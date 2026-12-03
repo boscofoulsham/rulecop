@@ -309,9 +309,60 @@ test('M4: a slow hand-written regex in a confirmed rule cannot stall the PreTool
   write(r.root, '.rulecop.yml', 'version: 1\nrules:\n  - id: slow\n    rule: x\n    confirmed: true\n    check:\n      type: forbid_command\n      pattern: "^(a+)+$"\n');
   const t0 = Date.now();
   const h = preToolUse(r.root, 'Bash', { command: 'a'.repeat(40) + '!' }, { home: r.home });
-  assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
+  // well under Claude Code's 30 s hook timeout (before the fix: over 60 s). Not tighter, because
+  // on a loaded machine node's own startup takes seconds and the time limit retries (timedTest).
+  assert.ok(Date.now() - t0 < 10000, `${Date.now() - t0} ms`);
   assert.equal(h.denied, false);
   assert.match(h.stderr, /took too long/);
+});
+
+// Root cause of the old full-suite-only failure of the M4 test above: vm's timeout is wall-clock
+// time, so when the test runner starved the process of CPU, a trivial regex like `.` "timed out"
+// on a probe and was refused as "too slow" instead of "matches almost any command".
+test('M4: a regex timeout only counts if the regex actually used the CPU (starved processes retry)', () => {
+  const slow = /^(a+)+$/;
+  const text = 'a'.repeat(40) + '!';
+  const zero = () => ({ user: 0, system: 0 });
+  let calls = 0;
+  const busy = (prev) => {
+    calls += 1;
+    return prev ? { user: 10_000_000, system: 0 } : { user: 0, system: 0 };
+  };
+  assert.equal(timedTest(slow, text, 30, { cpuUsage: busy }), null);
+  assert.equal(calls, 2, 'a timeout that burned the CPU is final: one attempt (before + after)');
+  let attempts = 0;
+  const idle = (prev) => {
+    if (!prev) attempts += 1; // called with no argument at the start of each attempt
+    return zero(prev);
+  };
+  const t0 = Date.now();
+  assert.equal(timedTest(slow, text, 30, { cpuUsage: idle }), null, 'still slow after 3 attempts');
+  assert.equal(attempts, 3, 'three attempts when the process got no CPU');
+  assert.ok(Date.now() - t0 >= 30 * (1 + 2 + 4) * 0.9, `retried with doubling budgets: ${Date.now() - t0} ms`);
+  assert.equal(timedTest(/./, 'ls', 30, { cpuUsage: zero }), true);
+});
+
+test('M4: proposal checks give the same answer while the process is repeatedly suspended (SIGSTOP)', { skip: process.platform === 'win32' }, async () => {
+  const src = `import { proposalProblem } from ${JSON.stringify(new URL('../src/regex-safety.js', import.meta.url).href)};
+    const seen = {}; process.stdout.write('ready\\n'); const end = Date.now() + 2500;
+    while (Date.now() < end) { const p = String(proposalProblem({ type: 'forbid_command', pattern: '.' })); seen[p] = (seen[p] || 0) + 1; }
+    process.stdout.write(JSON.stringify(seen) + '\\n');`;
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['--input-type=module', '-e', src]);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let out = '';
+  const done = new Promise((resolve) => child.on('close', resolve));
+  await new Promise((resolve) => child.stdout.on('data', (d) => { out += d; if (out.includes('ready')) resolve(); }));
+  for (let i = 0; i < 8; i++) {
+    await sleep(40);
+    child.kill('SIGSTOP');
+    await sleep(200);
+    child.kill('SIGCONT');
+  }
+  await done;
+  const seen = JSON.parse(out.split('\n')[1]);
+  const answers = Object.keys(seen);
+  assert.ok(answers.length > 0 && answers.every((a) => /matches almost any command/.test(a)), out);
 });
 
 test('L4: report --md always exits 0, even on malformed judge output', (t) => {
