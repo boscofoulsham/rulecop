@@ -252,6 +252,8 @@ function scoped(globs, prefix) {
 function isPathLike(code, ruleText) {
   if (/\s/.test(code) || /[()=;]/.test(code)) return false;
   if (/^https?:/.test(code)) return false;
+  // `//` (a comment marker), `@types/node` (a package), `{resource}/{id}` (a placeholder), `origin/main` (a ref)
+  if (!/[A-Za-z0-9]/.test(code) || /^@[\w.-]+\/[\w.-]+$/.test(code) || /\{[A-Za-z_][\w-]*\}|<[^>]+>/.test(code) || /^(?:origin|upstream)\//.test(code)) return false;
   if (code.includes('/')) return true;
   if (/^\.[\w.-]+$/.test(code)) return true; // .env, .github
   if (/^[\w.-]+\.(json|lock|ya?ml|toml|md|sql|env|ini|cfg|conf|config\.\w+|lock\.json|tsbuildinfo|gradle|properties|pem|key|crt|csv|xml|html|ts|js|py|go|rs|rb|sh)$/i.test(code)) {
@@ -420,7 +422,10 @@ function levelFor(full) {
 function detectCommitMessage(full, codes, negated) {
   const checks = [];
   const commitCtx = /\bcommit(?:s|ted)?\b|\bcommit\s+(?:messages?|subjects?|titles?|trailers?)\b/i.test(full);
-  const prOnly = /\bPR\s+titles?\b|\bpull\s+request\s+titles?\b/i.test(full) && !/\bcommit\s+(?:messages?|subjects?|titles?)|\bcommits\b/i.test(full);
+  // "PR titles are conventional commits": about PR titles, which rulecop can't see. The words
+  // "conventional commits" don't make it a commit rule.
+  const withoutCC = full.replace(/conventional[- ]commits?(?:\s+(?:format|style|spec(?:ification)?|convention))?/gi, 'CC');
+  const prOnly = /\bPR\s+titles?\b|\bpull\s+request\s+titles?\b/i.test(full) && !/\bcommit\s+(?:messages?|subjects?|titles?)|\bcommits?\b/i.test(withoutCC);
   if (/conventional[- ]commits?/i.test(full) && !prOnly && !/\b(?:avoid|don'?t|do\s+not|never)\b[^.]{0,30}conventional/i.test(full)) {
     const listed = CONVENTIONAL_TYPES.filter((t) => new RegExp(String.raw`\x60${t}(?:\(|:|\x60)`).test(full));
     const types = listed.length >= 3 ? [...new Set([...listed, 'revert'])] : CONVENTIONAL_TYPES;
@@ -470,7 +475,10 @@ function detectPush(full, codes, negated) {
   if (/\bpush\w*\b[^.;]{0,30}\b(?:to|on|into)\s+(?:the\s+)?`?(?:main|master)\b/i.test(full)) to.push('main', 'master');
   const branches = [...new Set(to)].filter((b) => !b.includes('/') || b.split('/').length === 2);
   if (branches.length) checks.push({ id: `no-push-${slug(branches.join('-'))}`, check: { type: 'forbid_command', pattern: String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:\S+:)?(?:${branches.map(escapeRegex).join('|')})(?![\w/.-]))` } });
-  if (!checks.length && /\b(?:never|don'?t|do\s+not|must\s+not)\s+(?:(?:git\s+)?commit\s+(?:or|and|nor)\s+)?push(?:\s+(?:or|and|nor)\s+commit)?\b(?!\s+(?:to|on|into)\b)/i.test(full)) {
+  // "never push" bans git push only when what is pushed is git's: nothing, changes, commits, a branch.
+  // "NEVER push domain logic into theme files", "never push a PR containing bad commits" aren't about git push.
+  const PUSH_OBJECT = String.raw`(?:\s*(?:[.;,:)!]|$)|\s+(?:(?:or|and|nor)\s+commit\b|(?:(?:your|any|the|my|these|those|local|unreviewed|untested|new)\s+)*(?:changes?|code|commits?|work|branch(?:es)?|anything|it|them)\b(?!\s+(?:containing|that|which|with|into)\b)|without\b|unless\b|until\b|upstream\b|directly\b|yourself\b|on\s+your\s+own\b))`;
+  if (!checks.length && new RegExp(String.raw`\b(?:never|don'?t|do\s+not|must\s+not)\s+(?:(?:git\s+)?commit\s+(?:or|and|nor)\s+)?push(?!\s+(?:to|on|into)\b)${PUSH_OBJECT}`, 'i').test(full)) {
     checks.push({ id: 'no-git-push', check: { type: 'forbid_command', pattern: String.raw`\bgit\s+push\b` } });
   }
   return checks;
@@ -625,30 +633,167 @@ function detectPhrasePatterns(full, negated) {
   return checks;
 }
 
+
+// ---- protected paths --------------------------------------------------------
+// A path is protected only when the rule tells the agent not to change it: an imperative
+// ("Never edit `x/`", "Avoid editing them") or a passive ban ("`x` must not be edited") in the
+// same clause, or "`x` is generated / read-only" next to such an imperative. Statements about
+// other actors ("The generator never touches them") and placement instructions ("Put them in
+// `x/`") are not bans.
+const EDIT_BASE = String.raw`(?:edit|modify|touch|change|write\s+to|overwrite|delete|remove|rename|commit|check\s+in|update|hand[- ]edit|re-?add|recreate|regenerate)`;
+const EDIT_ING = String.raw`(?:editing|modifying|touching|changing|writing\s+to|overwriting|deleting|removing|renaming|committing|checking\s+in|updating|hand[- ]editing|re-?adding|recreating|regenerating)`;
+const EDIT_PART = String.raw`(?:edited|modified|touched|changed|written\s+to|overwritten|deleted|removed|renamed|committed|checked\s+in|updated|hand[- ]edited|rewritten)`;
+const IMP_LEAD = String.raw`(?:^|\b(?:and|but|or|so|then|also|please)\s+|\b(?:you|agents?|claude|the\s+agent)\s+(?:should|must|may|can|will)?\s*)`;
+const IMP_NO_EDIT = new RegExp(
+  [
+    String.raw`${IMP_LEAD}(?:never|don'?t|do\s+not|must\s+not|mustn'?t|should\s+not|shouldn'?t|cannot|can'?t)\s+(?:ever\s+)?(?:\w+\s+){0,2}?${EDIT_BASE}\b`,
+    String.raw`${IMP_LEAD}avoid\s+(?:\w+\s+){0,2}?${EDIT_ING}\b`,
+    String.raw`^no\s+(?:\w+\s+){0,2}?(?:edits?|changes?|modifications?|commits?)\s+(?:to|in|under)\b`,
+    String.raw`\b(?:must|should|may|can)\s*(?:never|not|n't)\s+be\s+(?:\w+\s+)?${EDIT_PART}\b`,
+    String.raw`\b(?:is|are)\s+(?:never|not)\s+to\s+be\s+(?:\w+\s+)?${EDIT_PART}\b`,
+    String.raw`\b(?:is|are)\s+(?:strictly\s+)?(?:read-?only|off[- ]limits)\b`,
+  ].join('|'),
+  'i',
+);
+const GENERATED = /\b(?:generated|auto-?generated|generator-owned|codegen(?:-owned)?|vendored|read-?only|off[- ]limits)\b/i;
+// "edit it", "edit them", "edit that file"; not "remove these lines"
+const PRONOUN = String.raw`(?:it|them|one|(?:these|those)(?=\s*(?:[,.;:)]|$|\s+(?:by|directly|manually|yourself|in|unless|without|either)\b))|(?:that|this|these|those)\s+(?:files?|folders?|director(?:y|ies)))`;
+// the pronoun is the object of the negated verb: "never edit it by hand", "avoid editing them"
+const PRONOUN_OBJECT = new RegExp(
+  String.raw`(?:never|don'?t|do\s+not|must\s+not|should\s+not|shouldn'?t|cannot|can'?t)\s+(?:ever\s+)?(?:\w+\s+){0,2}?${EDIT_BASE}\s+${PRONOUN}|avoid\s+(?:\w+\s+){0,2}?${EDIT_ING}\s+${PRONOUN}`,
+  'i',
+);
+
+function clauseText(c) {
+  // drop bullets, emphasis and a leading "HARD RULE:"-style label
+  // ("Never hand-edit generated files: `x`" is the rule itself, not a label)
+  return stripMd(c).replace(/^[^A-Za-z`]*/, '').replace(/^(?![^:]*\b(?:never|don'?t|do\s+not|avoid|no|must|should)\b)[A-Z][\w /&()'-]{0,40}:\s+(?=\S)/i, '');
+}
+
+export function _debugClauses(full) {
+  return sentenceClauses(full).map((c) => [imperativeNoEdit(c), PRONOUN_OBJECT.test(clauseText(c)), c]);
+}
+
+export function imperativeNoEdit(text) {
+  return IMP_NO_EDIT.test(clauseText(text));
+}
+
+function sentenceClauses(full) {
+  const out = [];
+  for (const sentence of full.split(/(?<=[.!?])\s+(?=[A-Z`*_"(])/)) {
+    // "Never hand-edit generated files: `a`, `b`, and `c`": the list after the colon is one clause
+    const list = sentence.match(/^([^:]*):\s*(?=[`(*])/);
+    if (list && imperativeNoEdit(list[1])) {
+      out.push(sentence);
+      continue;
+    }
+    for (const c of clauses(sentence)) if (c && c.trim()) out.push(c);
+  }
+  return out;
+}
+
+/** Path codes the rule tells the agent not to change. */
+function bannedPaths(full, pathCodes) {
+  // `full` went through stripMd, which also drops ** inside code spans; match codes on that form
+  const key = (c) => c.replace(/\*\*|__/g, '');
+  const byKey = new Map(pathCodes.map((c) => [key(c), c]));
+  const parts = sentenceClauses(full).map((c) => ({ text: c, codes: codeSpans(c).map((x) => byKey.get(key(x))).filter(Boolean) }));
+  const out = new Set();
+  const anyImperative = parts.some((p) => imperativeNoEdit(p.text));
+  parts.forEach((p, i) => {
+    if (!p.codes.length) {
+      // "... commit the regenerated `x`; never edit that file by hand": the ban points back
+      if (imperativeNoEdit(p.text) && PRONOUN_OBJECT.test(clauseText(p.text))) {
+        for (let j = i - 1; j >= 0; j--) {
+          if (parts[j].codes.length) {
+            parts[j].codes.forEach((c) => out.add(c));
+            break;
+          }
+        }
+      }
+      return;
+    }
+    if (imperativeNoEdit(p.text)) p.codes.forEach((c) => out.add(c));
+    else if (GENERATED.test(p.text) && /\b(?:is|are)\b/i.test(p.text) && anyImperative) p.codes.forEach((c) => out.add(c));
+  });
+  // a path named as a branch is not a path
+  return [...out].filter((c) => !new RegExp(String.raw`\x60${escapeRegex(c)}\x60\s+branch|branch(?:es)?\s+\x60${escapeRegex(c)}\x60`, 'i').test(full));
+}
+
+// ---- command rule qualifiers ---------------------------------------------------
+
+// "Never use `rm -rf` ... in package.json scripts": about file contents, not commands the agent runs
+function aboutFileContents(full, code) {
+  const at = code ? full.indexOf(code) : 0;
+  const after = full.slice(Math.max(0, at));
+  return /\b(?:in|inside|within|from)\s+(?:the\s+|your\s+|any\s+|our\s+)?(?:\S+\s+){0,2}?(?:scripts?|files?|source(?:\s+code)?|code|config(?:uration)?s?|workflows?|Dockerfiles?|Makefiles?|package\.json|recipes?|templates?|docs?|documentation|examples?|tests?|CI)\b/i.test(after.split(/[.;]/)[0]);
+}
+
+// "Do not use `curl` to test HMR", "Don't run `npm build` when ...": a ban with a purpose or condition
+function qualifiedBan(full, code) {
+  const at = code ? full.indexOf(code) : -1;
+  const after = at === -1 ? full : full.slice(at + code.length + 1);
+  const head = after.split(/[.;:]|\s[-–—]\s/)[0];
+  const PURPOSE = String.raw`(?:test|check|verify|debug|inspect|see|find|look|read|fetch|download|install|build|run|start|serve|view|confirm|validate|try|reproduce|explore|search|get|make|clean|reset|fix|format|lint|create|open|measure|time|wait|kill|stop)`;
+  return new RegExp(String.raw`^\s*(?:\w+\s+){0,1}?(?:(?:in\s+order\s+|just\s+|only\s+)?to\s+${PURPOSE}\b|for\s+(?:testing|checking|debugging|verifying)\b|when|whenever|while|if|unless|except|until|during)\b`, 'i').test(head) || /^\s*(?:\S+\s+){0,4}?(?:outside|except|other\s+than|unless)\b/i.test(head);
+}
+
+// "Never run `rm -rf` outside the `tmp/` folder": rm -rf is fine when every target is under tmp/
+function rmOutsidePattern(full) {
+  const m = full.match(/\boutside\s+(?:of\s+)?(?:the\s+)?`([\w.\/-]+)`/i);
+  if (!m) return null;
+  const dir = escapeRegex(m[1].replace(/^\.\//, '').replace(/\/?$/, '/'));
+  // some argument after rm that is not a flag and not under the folder
+  return RM_RF + String.raw`(?=[^;&|\n]*?\s(?!-)(?!["']?(?:\./)?${dir})[^\s;&|])`;
+}
+
+// a single bare word ("Never `find`, `get` or `lookup`") is a name unless the rule says to run/use it
+function bareWordNotCommand(full, code) {
+  if (/\s/.test(code.trim())) return false;
+  // "`uv`, never `pip`": two tools named side by side is a tool choice
+  if (codeSpans(full).some((c) => c !== code && !/\s/.test(c) && KNOWN_CLIS.has(c))) return false;
+  const neg = full.match(NEGATION);
+  const between = neg ? full.slice(neg.index + neg[0].length, full.indexOf('`' + code)) : '';
+  return !/\b(?:run|running|use|using|call|calling|execute|executing|invoke|invoking|type|install|installing)\b/i.test(between) && !/\bcommands?\b|\bCLI\b|\bshell\b|\bterminal\b/i.test(full);
+}
+
 // Fallback checks from inline code: protected paths, forbidden commands and code, required patterns.
-function genericChecks(full, codes, negated, headingNeg, alone) {
+function genericChecks(full, codesIn, negated, headingNeg, alone) {
+  let codes = codesIn;
   const checks = [];
   const negCodes = negatedCodes(full);
   if (negated) {
-    // protected paths: a negated edit verb, or "X is generated ... do not edit"
-    const negPathVerb = /\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|avoid|no)\b\s+(?:\w+\s+){0,3}?(?:edit|modify|touch|change|write\s+to|overwrite|delete|remove|rename|commit|check\s+in|update|hand[- ]edit|regenerate)\w*\b/i.test(full);
-    const generatedNoEdit = /\b(?:generated|auto-?generated|vendored|read-?only)\b/i.test(full) && /\b(?:don'?t|do\s+not|never|must\s+not)\b[^.;]{0,20}\b(?:edit|modify|touch|change|hand[- ]edit)/i.test(full);
+    // protected paths: only what the rule tells the agent not to change (see bannedPaths)
     const pathCodes = codes.filter((c) => isPathLike(c, full) && !isCommandLike(c));
-    if (pathCodes.length && (negPathVerb || generatedNoEdit || headingNeg)) {
-      for (const p of pathCodes) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
+    const banned = headingNeg ? pathCodes : bannedPaths(full, pathCodes);
+    if (banned.length) {
+      for (const p of banned) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
       return checks;
     }
-    if (alone && !codes.length && negPathVerb) {
-      const bare = [...full.matchAll(/(?:^|\s)((?:\.?[\w-]+\/)+[\w.*-]*)(?=[\s,.;:)]|$)/g)].map((m) => m[1].replace(/[.,;:]+$/, '')).filter((p) => p && !/^https?:/.test(p));
-      for (const p of bare) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
+    if (pathCodes.length && !headingNeg) {
+      // paths named, but not banned: don't fall through and read them as commands or code
+      codes = codes.filter((c) => !pathCodes.includes(c));
+    }
+    if (alone && !codes.length && sentenceClauses(full).some((c) => imperativeNoEdit(c))) {
+      const bare = [...full.matchAll(/(?:^|\s)((?:\.?[\w-]+\/)+[\w.*-]*)(?=[\s,.;:)]|$)/g)].map((m) => m[1].replace(/[.,;:]+$/, '')).filter((p) => p && !/^https?:/.test(p) && isPathLike(p, full));
+      for (const p of bare) if (bannedPaths(full.replace(p, '`' + p + '`'), [p]).length) checks.push({ id: `protect-${slug(p)}`, check: { type: 'protect_path', paths: pathGlobs(p) } });
       if (checks.length) return checks;
     }
-    const cmdCodes = codes.filter((c) => isCommandLike(c) && negCodes.has(c));
-    for (const c of cmdCodes) checks.push({ id: `no-${slug(c)}`, check: { type: 'forbid_command', pattern: commandPattern(c, { anchored: true }) } });
+    const cmdCodes = codes.filter((c) => isCommandLike(c) && negCodes.has(c) && !aboutFileContents(full, c) && !bareWordNotCommand(full, c));
+    for (const c of cmdCodes) {
+      const rmDir = /^(?:sudo\s+)?rm\s+-(?:rf|fr|Rf|fR)\b/.test(c.trim()) ? rmOutsidePattern(full) : null;
+      const check = { type: 'forbid_command', pattern: rmDir || commandPattern(c, { anchored: true }) };
+      if (!rmDir && qualifiedBan(full, c)) check.level = 'warn';
+      checks.push({ id: `no-${slug(c)}`, check });
+    }
     if (alone) {
       for (const pc of PHRASE_COMMANDS) {
         if (cmdCodes.some((c) => pc.re.test(c))) continue;
-        if (pc.re.test(full) && !checks.some((x) => x.check.pattern === pc.pattern)) checks.push({ id: pc.id, check: { type: 'forbid_command', pattern: pc.pattern } });
+        if (codes.some((c) => isCommandLike(c) && pc.re.test(c) && !cmdCodes.includes(c))) continue; // that code was ruled out above
+        if (!pc.re.test(full) || checks.some((x) => x.check.pattern === pc.pattern)) continue;
+        if (aboutFileContents(full, (full.match(pc.re) || [''])[0])) continue;
+        const rmDir = pc.id === 'no-rm-rf' ? rmOutsidePattern(full) : null;
+        checks.push({ id: pc.id, check: { type: 'forbid_command', pattern: rmDir || pc.pattern } });
       }
     }
     const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c));
@@ -664,15 +809,21 @@ function genericChecks(full, codes, negated, headingNeg, alone) {
     }
     return checks;
   }
-  // required code patterns: "every file must start with `// SPDX-License-Identifier: MIT`"
-  const m = /\b(start|begin)s?\s+with|\binclude|\bcontain|\bhave\b/i.test(full) && /\b(must|always|should|every|each)\b/i.test(full);
-  const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && !/<[^>]+>/.test(c));
-  if (alone && m && codeCodes.length && /\bfiles?\b/i.test(full)) {
-    const onlyNew = /\bnew\s+(?:source\s+)?files?\b/i.test(full);
-    for (const c of codeCodes) {
+  // required code patterns: "every file must start with `// SPDX-License-Identifier: MIT`".
+  // At most one per sentence, the code right after the verb, and never from a conditional sentence
+  // ("a test that uses `vi.mock` must start with ..." applies only to some files; rulecop can't tell which).
+  if (alone) {
+    for (const sentence of full.split(/(?<=[.!?])\s+(?=[A-Z`*_"(])/)) {
+      if (!/\b(?:must|always|should|every|each)\b/i.test(sentence) || !/\bfiles?\b/i.test(sentence)) continue;
+      if (/\b(?:that|which|who)\s+(?:uses?|imports?|calls?|contains?|has|have|touch(?:es)?|needs?|defines?|exports?|mocks?)\b|\bif\b|\bwhen(?:ever)?\b|\bunless\b|\bonly\s+(?:for|in|when)\b/i.test(sentence)) continue;
+      const m = sentence.match(/\b(?:(?:start|begin)s?\s+with|includes?|contains?|have|has)\s+(?:\w+\s+){0,3}?`([^`]+)`/i);
+      if (!m) continue;
+      const c = m[1].trim();
+      if (!c || isCommandLike(c) || isPathLike(c, sentence) || /<[^>]+>/.test(c)) continue;
+      const onlyNew = /\bnew\s+(?:source\s+)?files?\b/i.test(sentence);
       checks.push({
         id: `require-${slug(c)}`,
-        check: { type: 'require_pattern', pattern: escapeRegex(c), paths: scoped(langGlobs(full) || SOURCE_GLOBS, scopePrefix(full)), ...(onlyNew ? { only_new_files: true } : {}) },
+        check: { type: 'require_pattern', pattern: escapeRegex(c), paths: scoped(langGlobs(sentence) || SOURCE_GLOBS, scopePrefix(sentence)), ...(onlyNew ? { only_new_files: true } : {}) },
       });
     }
   }
