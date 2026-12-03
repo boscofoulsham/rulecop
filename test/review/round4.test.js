@@ -98,7 +98,7 @@ function partsMissing(text) {
   return extractRules([{ name: 'AGENTS.md', text }], '/nonexistent').rules.filter((r) => r.check && !r.not_checked);
 }
 
-test('round4 R4-L1: corpus rules whose check covers only part of them still print PASS', { todo: 'R4-L1 in rulecop.review4.md' }, () => {
+test('round4 R4-L1: corpus rules whose check covers only part of them still print PASS', () => {
   const cases = [
     '- Types over interfaces (except when extending third-party interfaces); string literals over enums (except GraphQL enums); no `any`; descriptive generics (`TData`, not `T`).\n', // twentyhq/twenty
     '- In `airflow-core`, functions with a `session` parameter must not call `session.commit()`. Use keyword-only `session` parameters.\n', // apache/airflow
@@ -111,7 +111,7 @@ test('round4 R4-L1: corpus rules whose check covers only part of them still prin
 
 // ---- R4-L2: runner chains the depth limit doesn't count ----------------------------------------
 
-test('round4 R4-L2: a deep `git bisect run` chain crashes the hook, which lets the call through', { todo: 'R4-L2 in rulecop.review4.md' }, (t) => {
+test('round4 R4-L2: a deep `git bisect run` chain crashes the hook, which lets the call through', (t) => {
   const r = repo(t, { 'AGENTS.md': '- Never `git push --force`.\n' });
   assert.equal(run(['init'], { cwd: r.root, home: r.home }).code, 0);
   assert.equal(run(['confirm', '--all'], { cwd: r.root, home: r.home }).code, 0);
@@ -122,7 +122,7 @@ test('round4 R4-L2: a deep `git bisect run` chain crashes the hook, which lets t
 
 // ---- R4-L3: spellings that still get through ---------------------------------------------------
 
-test('round4 R4-L3: --config-env, a hooksPath outside the repo, a repeated -c, and flock before git -c', { todo: 'R4-L3 in rulecop.review4.md' }, () => {
+test('round4 R4-L3: --config-env, a hooksPath outside the repo, a repeated -c, and flock before git -c', () => {
   // git 2.43: each of these commits without running the pre-commit hook
   assert.ok(hit('skip-hooks', 'H=/dev/null git --config-env=core.hooksPath=H commit -m x'));
   assert.ok(hit('skip-hooks', 'git -c core.hooksPath=../nohooks commit -m x'));
@@ -135,7 +135,7 @@ test('round4 R4-L3: --config-env, a hooksPath outside the repo, a repeated -c, a
 
 // ---- R4-L4: rm -rf outside: with targets it can't read -----------------------------------------
 
-test('round4 R4-L4: `outside: tmp/` allows targets whose value it cannot know', { todo: 'R4-L4 in rulecop.review4.md' }, () => {
+test('round4 R4-L4: `outside: tmp/` allows targets whose value it cannot know', () => {
   const bans = [{ name: 'rm-rf', outside: ['tmp/'] }];
   const ctx = { root: '/r', cwd: '/r' };
   assert.ok(builtinViolation(bans, 'rm -rf "tmp/$D"', ctx));
@@ -145,7 +145,7 @@ test('round4 R4-L4: `outside: tmp/` allows targets whose value it cannot know', 
 
 // ---- R4-L5: a false PARTIAL on an item the built-in ban checks ---------------------------------
 
-test('round4 R4-L5: "Don\'t skip hooks with `--no-verify` or `HUSKY=0`" is reported as partly checked', { todo: 'R4-L5 in rulecop.review4.md' }, () => {
+test('round4 R4-L5: "Don\'t skip hooks with `--no-verify` or `HUSKY=0`" is reported as partly checked', () => {
   const rules = extractRules([{ name: 'AGENTS.md', text: "- Don't skip hooks with `--no-verify` or `HUSKY=0`.\n" }], '/nonexistent').rules;
   const ban = rules.find((r) => r.check && [].concat(r.check.builtin || []).includes('skip-hooks'));
   assert.ok(ban);
@@ -154,7 +154,7 @@ test('round4 R4-L5: "Don\'t skip hooks with `--no-verify` or `HUSKY=0`" is repor
 
 // ---- R4-L6: an argv array under `cmd` ----------------------------------------------------------
 
-test('round4 R4-L6: an exec_command call with an argv array under `cmd` is not read', { todo: 'R4-L6 in rulecop.review4.md' }, (t) => {
+test('round4 R4-L6: an exec_command call with an argv array under `cmd` is not read', (t) => {
   const r = repo(t, { 'AGENTS.md': '- Never `git push --force`.\n' });
   assert.equal(run(['init'], { cwd: r.root, home: r.home }).code, 0);
   assert.equal(run(['confirm', '--all'], { cwd: r.root, home: r.home }).code, 0);
