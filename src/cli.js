@@ -508,11 +508,14 @@ function firstLine(msg) {
 
 function parseHookInput(text) {
   if (!text.trim()) throw new UsageError('expected hook JSON on stdin');
+  let v;
   try {
-    return JSON.parse(text);
+    v = JSON.parse(text);
   } catch (e) {
     throw new UsageError(`hook stdin is not JSON: ${e.message}`);
   }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new UsageError('hook stdin is not a JSON object');
+  return v;
 }
 
 async function cmdHookPreToolUse(opts) {
@@ -673,8 +676,30 @@ export async function main(argv) {
   } catch (e) {
     const known = e instanceof UsageError || e instanceof ConfigError || e instanceof LlmError || e instanceof GitError || e instanceof HookConfigError;
     err(`rulecop: ${known ? e.message : e.stack || e.message}\n`);
-    // A crashing hook must not wedge the agent: exit 1 is a non-blocking error for all three agents.
-    if (isHookRuntime) return 1;
+    if (isHookRuntime) return hookFailed(sub, opts.agent || 'claude', e);
     return 2;
+  }
+}
+
+/**
+ * The hook failed (bad input, a bug, a stack overflow on a hostile command): fail closed. The
+ * PreToolUse hook denies the call, with a one-line warning for the user; the Stop hook can't undo
+ * what already ran, so it warns and lets the agent stop (blocking there would loop on the crash).
+ */
+function hookFailed(sub, agent, e) {
+  const why = firstLine((e && e.message) || e) || 'unknown error';
+  const off = 'set RULECOP_DISABLE_HOOKS=1 to turn the hooks off';
+  try {
+    if (sub === 'pre-tool-use') {
+      const reason = `rulecop blocked this because its hook failed (${why}), so it couldn't check the project's rules. Try a simpler command, or ask the user.`;
+      out(JSON.stringify(preToolOutput(agent, reason, `rulecop: the hook failed (${why}) and blocked a tool call to be safe. If this keeps happening, ${off} and report it.`)) + '\n');
+    } else {
+      out(JSON.stringify(stopOutput(agent, { block: false, warning: `rulecop: the hook failed (${why}), so no rules were checked at the end of this turn. Run \`rulecop check\`, or ${off}.` })) + '\n');
+    }
+    return 0;
+  } catch {
+    // stdout is gone: exit 2 blocks a PreToolUse call in Claude Code, Codex and Gemini CLI;
+    // a Stop hook exits 1 (a non-blocking error), as exit 2 there would send the agent back
+    return sub === 'pre-tool-use' ? 2 : 1;
   }
 }

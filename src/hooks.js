@@ -240,6 +240,7 @@ export function toolCallTargets(input) {
     if (typeof ti.command === 'string') out.command = ti.command;
     else if (Array.isArray(ti.command)) out.command = shellJoin(ti.command); // argv: quote each word
     else if (typeof ti.cmd === 'string') out.command = ti.cmd;
+    else if (Array.isArray(ti.cmd)) out.command = shellJoin(ti.cmd);
     // PowerShell escapes with a backtick (`--force is --force); the parser reads POSIX shell, so drop them
     if (name === 'PowerShell' && out.command) out.command = out.command.replace(/`\r?\n/g, ' ').replace(/`(.)/g, '$1');
   } else if (name === 'apply_patch') {
@@ -286,7 +287,7 @@ export function preToolDecision(config, input, root, { onSlow, deadline = Date.n
     if (onSlow) onSlow(r);
   };
   const cwd = input.cwd ? resolve(input.cwd) : root;
-  if (command) for (const r of commandViolations(config, command, { onSlow: note, deadline, root, cwd, realpath: realPath })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+  if (command) for (const r of commandViolations(config, command, { onSlow: note, deadline, root, cwd, realpath: realPath, exists: existsSync })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
   const complex = !!(command && hits.length && tooComplex(command));
   const realRoot = realPath(root);
   for (const p of paths) {
