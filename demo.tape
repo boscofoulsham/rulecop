@@ -1,7 +1,8 @@
 # VHS script for the README GIF: https://github.com/charmbracelet/vhs
 # Run from the repo root:  vhs demo.tape
 # It builds a throwaway repo from test/fixtures in a temp HOME (your real ~/.claude is not touched)
-# and runs rulecop against the fixture Claude Code session.
+# and runs rulecop against the fixture Claude Code session, in the README quickstart order:
+# init, check, then the opt-in hook steps (confirm, hook install dry run).
 
 Output demo.gif
 Set Shell "bash"
@@ -29,6 +30,10 @@ Type "clear && rulecop check | head -24"
 Enter
 Sleep 6s
 
-Type "rulecop hook install | head -12"
+Type "clear && rulecop confirm | head -16"
+Enter
+Sleep 4s
+
+Type "clear && rulecop confirm no-force-push protect-prisma-migrations && rulecop hook install | head -14"
 Enter
 Sleep 4s

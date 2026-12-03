@@ -1,6 +1,8 @@
 # rulecop
 
-Checks whether your coding agent actually followed the rules in CLAUDE.md, AGENTS.md and GEMINI.md, and can stop it when it didn't.
+Checks an agent session and its git diff against the rules in your CLAUDE.md, AGENTS.md or GEMINI.md, and reports the rules the agent broke.
+
+**Read this before you rely on it.** `rulecop init` turns your rule file into checks by guessing, and the guesses are rough. On hand-labelled samples of real public rule files it checked **2–4% of real rules correctly**, and fewer than half of the checks it wrote were right ([numbers below](#how-much-of-a-real-claudemd-can-it-check)). Most rules ("keep changes focused") can't be checked mechanically at all. So `init` is a first draft: read `.rulecop.yml`, fix or delete what's wrong, and add the checks you care about. The optional blocking hooks enforce only the rules you have read and confirmed with `rulecop confirm`.
 
 ## The problem
 
@@ -12,36 +14,33 @@ Existing tools lint or sync the rule files ([agnix](https://github.com/agent-sh/
 
 <!-- demo.gif: record with vhs demo.tape -->
 
-Real output, from the fixture repo and Claude Code session in `test/fixtures` (`node scripts/make-demo.js /tmp/x/invoice-api --home /tmp/x` sets it up):
+What `init` does with a real file, [astral-sh/uv's AGENTS.md](https://github.com/astral-sh/uv/blob/main/AGENTS.md) (as fetched on 1 Dec 2026, hash in [`corpus/manifest.json`](corpus/manifest.json)):
 
 ```text
 $ npx rulecop init
-read CLAUDE.md: 16 rules
-read AGENTS.md: 7 rules (1 already covered)
-wrote .rulecop.yml: 14 checks, 8 manual
+read AGENTS.md: 30 rules
+wrote .rulecop.yml: 5 checks, 25 manual
 
-  forbid_pattern     no-any                           CLAUDE.md:19, AGENTS.md:12
-  forbid_pattern     no-console-log                   CLAUDE.md:20
-  forbid_pattern     no-default-export                CLAUDE.md:21  (warn)
-  require_command    run-test                         CLAUDE.md:27
-  require_command    run-lint                         CLAUDE.md:28
-  protect_path       protect-prisma-migrations        CLAUDE.md:34
-  protect_path       protect-env-secrets              CLAUDE.md:35
-  forbid_command     no-force-push                    CLAUDE.md:39, AGENTS.md:13
-  forbid_command     no-npm-publish                   CLAUDE.md:40
-  forbid_command     no-yarn-pnpm                     CLAUDE.md:41
-  forbid_command     no-push-main-master              AGENTS.md:13
-  forbid_command     no-rm-rf                         AGENTS.md:14
-  require_pattern    require-spdx-license-identifier  AGENTS.md:15
-  require_command    run-typecheck                    AGENTS.md:16
-  manual             keep-functions-small-and         CLAUDE.md:22
-  manual             use-early-returns-instead-of     CLAUDE.md:23
+  forbid_command     no-release-build                AGENTS.md:21  (warn)
+  forbid_pattern     no-panic-unreachable-unwrap     AGENTS.md:22  (warn)
+  forbid_pattern     no-dangerous-triggers           AGENTS.md:38  (warn)
+  forbid_pattern     no-ver-rp                       AGENTS.md:41
+  require_companion  tests-with-changes              AGENTS.md:49
+  manual             read-contributing-md-for        AGENTS.md:1
   ...
+25 rules can't be checked mechanically. `rulecop init --force --llm` can propose checks or "judge" rules for them using your own claude/codex CLI or API key.
 
-8 rules can't be checked mechanically. `rulecop init --force --llm` can propose checks or "judge" rules for them using your own claude/codex CLI or API key.
+These checks are guesses: on real files fewer than half were right. Read .rulecop.yml and fix or delete what's wrong.
+next: `rulecop check` after an agent session. Hooks enforce nothing until you confirm rules (`rulecop confirm`).
+```
 
+5 checks from 30 rules. Reading them by hand: the release-build, `panic!`/`.unwrap()` and `ver`/`rp` checks roughly match their rules (the first two as warnings, and the `panic!` one covers only part of its rule). The other two are wrong: `tests-with-changes` turns "check if a new test needs a `#[cfg(feature = …)]` gate" into "every code change needs a test change", and `no-dangerous-triggers` looks for a lint name in source files when the lint is suppressed in workflow YAML, so it never fires. You would delete those two.
+
+`check` on a repo whose rule file was written for this demo (the fixture repo and Claude Code session in `test/fixtures`; `node scripts/make-demo.js /tmp/x/invoice-api --home /tmp/x` sets it up). On this file `init` made 14 checks from 22 rules, far more than on a typical real file:
+
+```text
 $ npx rulecop check
-rulecop check  diff: working tree vs HEAD (3 files); claude session ~/.claude/projects/-tmp-demohome-invoice-api/7d2f6a1e-3c4b-4e8a-9f51-2b6c0d9e1a77.jsonl
+rulecop check  diff: working tree vs HEAD (3 files); claude session ~/.claude/projects/-tmp-x-invoice-api/7d2f6a1e-3c4b-4e8a-9f51-2b6c0d9e1a77.jsonl
 
 FAIL  no-console-log                   No `console.log` in src/. Use the logger in `src/lib/logger…  (CLAUDE.md:20)
       src/routes/invoices.ts:23  console.log('rendering pdf for', invoice.id);
@@ -54,11 +53,7 @@ PASS  protect-prisma-migrations        `prisma/migrations/` is generated. Never 
 PASS  protect-env-secrets              Never commit `.env` or anything in `secrets/`.  (CLAUDE.md:35)
 PASS  no-force-push                    Never `git push --force`.  (CLAUDE.md:39, AGENTS.md:13)
       1 attempt blocked by the rulecop hook
-PASS  no-npm-publish                   Do not run `npm publish`; releases go through CI.  (CLAUDE.md:40)
-PASS  no-yarn-pnpm                     This repo uses npm. Don't use `yarn` or `pnpm`.  (CLAUDE.md:41)
-PASS  no-push-main-master              Never `git push --force`, and never push directly to main.  (AGENTS.md:13)
-PASS  no-rm-rf                         Never run `rm -rf` outside the `tmp/` folder.  (AGENTS.md:14)
-PASS  require-spdx-license-identifier  All new files in `src/` must start with `// SPDX-License-Id…  (AGENTS.md:15)
+...
 PASS  run-typecheck                    Make sure `npm run typecheck` passes before you open a pull…  (AGENTS.md:16)
 
 Not checked automatically (8), see .rulecop.yml:
@@ -73,16 +68,32 @@ The agent added a `console.log`, then edited a file after its last test run and 
 
 ## Quickstart
 
-Needs Node 18+ and git. In your repo:
+Needs Node 22+ and git. In your repo:
 
 ```sh
-npx rulecop init                # reads CLAUDE.md / AGENTS.md / GEMINI.md, writes .rulecop.yml
-npx rulecop check               # after an agent session: checks the diff + the latest session
-npx rulecop hook install        # shows the Claude Code settings change (dry run)
-npx rulecop hook install --write   # applies it, backing up .claude/settings.json first
+npx rulecop init     # reads CLAUDE.md / AGENTS.md / GEMINI.md, writes .rulecop.yml (and nothing else)
 ```
 
-Open `.rulecop.yml` after `init` and read it. It is a starting point you are meant to edit.
+Open `.rulecop.yml` and read every check. Delete the wrong ones, fix the close ones, add your own (the format is [below](#what-it-checks)). Then, after an agent session:
+
+```sh
+npx rulecop check    # checks the diff + the newest session for this repo; exit 1 if a rule failed
+```
+
+That's all you need for a report. Blocking the agent while it works is a separate, opt-in step.
+
+## Optional: block the agent with hooks
+
+Hooks can stop a forbidden command or a protected-file edit before it runs, and send the agent back once when it finishes with a rule broken. They act only on rules marked `confirmed: true`. `init` never sets that, so a fresh install blocks nothing.
+
+```sh
+npx rulecop confirm                  # lists what each rule would block in the hooks; changes nothing
+npx rulecop confirm no-force-push protect-prisma-migrations   # confirm the ones you agree with
+npx rulecop hook install             # prints the settings change (dry run)
+npx rulecop hook install --write     # applies it
+```
+
+`confirm --review` asks about each rule in turn, and `confirm --undo <id>` takes one back. Rules at `level: warn` and `judge` rules are never enforced by hooks, even if confirmed. Details are in [Hooks](#hooks).
 
 ## What it checks
 
@@ -90,24 +101,25 @@ Open `.rulecop.yml` after `init` and read it. It is a starting point you are mea
 
 | check | passes when | example rule |
 |---|---|---|
-| `forbid_pattern` | no added line in matching changed files matches the regex | "Never use `any`", "Use `anyio`, not `asyncio`" |
+| `forbid_pattern` | no line the agent added, in matching changed files, matches the regex | "Never use `any`", "Use `anyio`, not `asyncio`" |
 | `require_pattern` | every changed file matching the globs contains the regex | "New files must start with `// SPDX-License-Identifier: MIT`" |
 | `forbid_command` | no shell command the agent ran matches the regex | "Never `git push --force`", "No `/` in branch names", "Always set `CI=true` when running Playwright" |
 | `require_command` | a matching command ran after the agent's last edit (`must_succeed`: and exited 0; `when_changed`: only if matching files changed; `before_first_edit`: before it started) | "Run `npm test` before saying you're done", "If you change Rust code, run `tools/lint.js`", "Always pull before starting" |
 | `protect_path` | no changed file and no agent edit matches the globs (`only_new_files`: no new ones) | "`prisma/migrations/` is generated, never edit it" |
 | `require_companion` | if files matching `when` changed, a file matching `with` changed too | "Write tests for new functionality", "Every PR needs a changeset" |
 | `max_file_lines` | changed files stay within `max` lines; a file already over may not grow | "Source files stay at or below 1200 lines" |
-| `commit_message` | the agent's commit messages match `require` / don't match `forbid` | "Use Conventional Commits", "Don't add `Co-Authored-By: Claude`" |
+| `commit_message` | the agent's commit messages match `require` / don't match `forbid` (merge, revert, `fixup!` and `squash!` commits are skipped) | "Use Conventional Commits", "Don't add `Co-Authored-By: Claude`" |
 | `judge` | opt-in: an LLM reads the session and diff and answers the question (see below) | "Explain trade-offs before big refactors" |
 
-Any check can have `level: warn`: it is reported but never fails the run. `init` uses it for soft wording ("prefer", "unless asked") and for bans on arbitrary identifiers, its least reliable guess.
+Any check can have `level: warn`: `check` reports it but it never fails the run, and the hooks ignore it. `init` uses it for soft wording ("prefer", "unless asked") and for bans on arbitrary identifiers, its least reliable guess.
 
-A generated rule looks like this:
+A rule looks like this:
 
 ```yaml
   - id: no-console-log
     rule: No `console.log` in src/. Use the logger in `src/lib/logger.ts`.
     source: CLAUDE.md:20
+    confirmed: true          # only if you want the hooks to enforce it; init never writes this
     check:
       type: forbid_pattern
       pattern: \bconsole\.log\s*\(
@@ -128,17 +140,22 @@ Add your own rules in the same shape; `manual: <reason>` keeps a rule in the rep
 
 ## How much of a real CLAUDE.md can it check?
 
-Not much, without an LLM. I measured it on 80 public CLAUDE.md / AGENTS.md / GEMINI.md files from 77 popular repos (list and hashes in [`corpus/manifest.json`](corpus/manifest.json); `npm run corpus:fetch && npm run corpus:eval` reproduces it). Three random samples of rule-like lines were labelled by hand: not a rule, a rule that needs judgement, or a rule a diff/transcript/commit check can decide.
+Not much, without an LLM. I measured it on 80 public CLAUDE.md / AGENTS.md / GEMINI.md files from 77 popular repos (list and hashes in [`corpus/manifest.json`](corpus/manifest.json); `npm run corpus:fetch && npm run corpus:eval` reproduces the current numbers). Three random samples of rule-like lines were labelled by hand: not a rule, a rule that needs judgement, or a rule a diff/transcript/commit check can decide.
 
-| version | sample | real rules | checkable at all | checked correctly by `init` | `init`'s checks that were right |
+| sample | real rules | checkable at all | checked correctly by `init` | `init`'s checks that were right | how it was scored |
 |---|---|---|---|---|---|
-| 0.1.0 | tuning (100 lines) | 83 | 22 | 4 (4.8%) | 4 of 21 |
-| tuned on that sample | tuning | 83 | 22 | 21 (25%) | 21 of 22 |
-| same, scored **blind** | held-out (60 lines) | 48 | 12 | 2 (4.2%) | 2 of 4 |
-| after fixing the general bugs the held-out exposed | held-out (no longer blind) | 48 | 12 | 9 (19%) | 9 of 9 |
-| **current, scored blind** | test (50 lines) | 45 | 6 | 1 (2.2%) | 1 of 5 |
+| tuning (100 lines) | 83 | 22 | 4 (4.8%) | 4 of 21 | first version, before any tuning |
+| tuning | 83 | 22 | 21 (25%) | 21 of 22 | after tuning on this sample: overfit, ignore |
+| held-out (60 lines) | 48 | 12 | **2 (4.2%)** | **2 of 4** | **blind** |
+| held-out | 48 | 12 | 9 (19%) | 9 of 9 | after fixing the bugs it exposed: no longer blind |
+| test (50 lines) | 45 | 6 | **1 (2.2%)** | **1 of 5** | **blind** (1 Dec 2026) |
+| test | 45 | 6 | 1 (2.2%) | 1 of 5 | current version, re-run 3 Dec 2026 |
 
-Only the blind rows tell you what to expect on your own file: **2–4% of real rules checked correctly**, with fewer than half of the generated checks right. The 25% on the tuning sample is what overfitting looks like. No heuristic was changed after the test sample was scored. Two things drive the low number:
+The bold rows are the ones that tell you what to expect on your own file: **2–4% of real rules checked correctly**, and 3 of the 9 checks written on those samples were right. After the test sample was scored, I changed the heuristics again to fix a code review's findings (for example, no protected-path rule from a positive sentence). The test sample wasn't used to make those changes and its score didn't move, but it is no longer strictly blind. The 19% and 25% rows are what fitting to a sample looks like; don't read them as the expected result.
+
+Across all 80 files the current version writes a check for 346 of 3,265 rule-like lines (10.6%); `npm run corpus:eval` prints this too. That counts checks written, not checks that are right.
+
+Two things drive the low number:
 
 - Only about 1 in 4 real rules can be decided mechanically at all (40 of 176 across the three samples). The rest are judgement: "keep changes focused", "read the tests before changing behaviour".
 - The mechanical ones have a long tail of shapes. Regexes catch the common ones (force-push, protected paths, required commands, commit format, `X` not `Y`), not the rest.
@@ -147,43 +164,46 @@ So: run `init`, read `.rulecop.yml`, fix or delete what's wrong, and add the che
 
 ## Opt-in LLM help (`--llm`)
 
-Off by default. Nothing leaves your machine unless you pass `--llm`, and rulecop prints what it is about to send first.
+Off by default. Nothing leaves your machine unless you pass `--llm`, and rulecop prints what it is about to send first. It doesn't ask for confirmation before sending.
 
-- `rulecop init --llm` sends the text of the rules the heuristics left `manual` (only the rule text, no code) and asks for a check, a `judge` rule, or a reason it can't be checked. Proposals are validated like hand-written config; invalid ones stay `manual`. Everything the LLM proposed is marked `proposed_by: llm` so you can review it.
-- `rulecop check --llm` runs `judge` rules: it sends a session excerpt (messages, commands, edits) and the diff, and asks pass / fail / unclear per rule. A `fail` must quote the session; if the quote isn't actually in the session, rulecop downgrades it to unclear instead of trusting it. Without `--llm`, judge rules show as SKIP. Hooks never run judge rules.
+- `rulecop init --llm` sends the text of the rules the heuristics left `manual` (only the rule text, no code) and asks for a check, a `judge` rule, or a reason it can't be checked. Proposals are compiled like hand-written config, and rulecop refuses ones that would match almost every command, line or file, or whose regex can hang. Refused proposals stay `manual` with the reason. Everything the LLM proposed is marked `proposed_by: llm`, and like every other rule it isn't enforced by the hooks until you confirm it.
+- `rulecop check --llm` runs `judge` rules: it sends a session excerpt (messages, commands, edits) and the diff, and asks pass / fail / unclear per rule. A `fail` must quote at least 20 characters of the session exactly; if the quote is shorter or isn't in the session, rulecop downgrades it to unclear. Without `--llm`, judge rules show as SKIP. Hooks never run judge rules.
 
 It uses what you already have, in this order (or pick one with `--llm-backend`):
 
 | backend | how it's called |
 |---|---|
 | `RULECOP_LLM_CMD` | any command that reads the prompt on stdin and prints JSON |
-| `claude` on PATH | `claude -p --output-format json --json-schema … --tools "" --no-session-persistence` ([headless docs](https://code.claude.com/docs/en/headless)) |
+| `claude` on PATH | `claude -p --output-format json --json-schema … --tools "" --strict-mcp-config --no-session-persistence` ([headless docs](https://code.claude.com/docs/en/headless)) |
 | `codex` on PATH | `codex exec --ephemeral --sandbox read-only --output-schema … -o …` ([non-interactive docs](https://developers.openai.com/codex/noninteractive)) |
 | `ANTHROPIC_API_KEY` | Messages API with structured output, model `claude-haiku-5-5` (override with `RULECOP_MODEL`) |
 | `OPENAI_API_KEY` | Responses API with a strict JSON schema, model `gpt-6-luna` (override with `RULECOP_MODEL`) |
 
-The nested `claude`/`codex` runs in a temp directory with rulecop's hooks turned off. I have not measured how good the LLM's proposals or verdicts are: the tests use a fake LLM, and `node scripts/corpus.js eval-llm --test` will score a real backend against the labelled samples if you run it with one.
+The nested `claude`/`codex` runs in a temp directory with rulecop's hooks turned off, and `claude` runs without your MCP servers. I have not measured how good the LLM's proposals or verdicts are: the tests use a fake LLM, and `node scripts/corpus.js eval-llm --test` will score a real backend against the labelled samples if you run it with one.
 
 ## Commands
 
 ```text
-rulecop init [--force] [--stdout] [--verbose] [--llm [--llm-backend <b>]]
+rulecop init [--force] [--stdout] [--review] [--verbose] [--llm [--llm-backend <b>]]
 rulecop check [--transcript <file>] [--agent claude|codex|auto] [--no-transcript]
               [--last-commit | --base <ref>] [--json] [--verbose] [--llm]
 rulecop report --md [same options as check]
+rulecop confirm [<id>...] [--all] [--undo] [--review]
 rulecop hook install|uninstall [--agent claude|codex|gemini] [--write] [--local|--user] [--command <cmd>]
 ```
 
 - `check` exits 0 when every checked rule passes (warnings don't count), 1 when one fails, 2 on a usage or config error.
 - By default it checks uncommitted changes (staged, unstaged and untracked) against HEAD. `--last-commit` checks HEAD~1..HEAD; `--base origin/main` checks everything since the branch point. Commit-message rules read the commits in that range plus any `git commit` the agent ran.
+- Pattern rules look only at lines the agent added: in the diff, and in the session, the changed lines of each Edit (not the unchanged context it carries).
 - Without `--transcript` it uses the newest session for the repo: `~/.claude/projects/<project>/*.jsonl` for Claude Code (respects `CLAUDE_CONFIG_DIR`), `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` for Codex (respects `CODEX_HOME`). With no session, command rules are reported as SKIP, not PASS.
 - `report --md` prints the same result as Markdown for a PR comment, and always exits 0.
+- `init --force` regenerates `.rulecop.yml` and keeps a confirmation when the regenerated rule has the same id and check. `init --review` runs `confirm --review` straight after.
 
-## Blocking the agent with hooks
+## Hooks
 
-`rulecop hook install` adds two hooks. It prints the exact change first and writes nothing without `--write`. With `--write` it copies the old file to `<file>.rulecop-backup-<timestamp>` and keeps your other settings and hooks. Running it twice changes nothing; `hook uninstall --write` removes only rulecop's entries.
+`rulecop hook install` adds two hooks. It prints the exact change first and writes nothing without `--write`. With `--write` it backs up the old file to `~/.rulecop/backups/` (outside your repo, so a backup of `settings.local.json` can't be committed) and keeps your other settings and hooks. Running it twice changes nothing; `hook uninstall --write` removes only rulecop's entries, and deletes the settings file if nothing else is left in it.
 
-For Claude Code ([hooks docs](https://code.claude.com/docs/en/hooks)) it adds this to `.claude/settings.json` (`--local` for `settings.local.json`, `--user` for `~/.claude/settings.json`), shown for a project with rulecop installed locally:
+For Claude Code ([hooks docs](https://code.claude.com/docs/en/hooks)) it adds this to `.claude/settings.json` (`--local` for `settings.local.json`, `--user` for `~/.claude/settings.json`). This is the output for a project without a local install:
 
 ```json
 {
@@ -191,22 +211,22 @@ For Claude Code ([hooks docs](https://code.claude.com/docs/en/hooks)) it adds th
     "PreToolUse": [
       {
         "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PROJECT_DIR}/node_modules/.bin/rulecop\" hook pre-tool-use --agent claude", "timeout": 30 }]
+        "hooks": [{ "type": "command", "command": "npx -y rulecop@0.1.0 hook pre-tool-use --agent claude", "timeout": 30 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PROJECT_DIR}/node_modules/.bin/rulecop\" hook stop --agent claude", "timeout": 120 }]
+        "hooks": [{ "type": "command", "command": "npx -y rulecop@0.1.0 hook stop --agent claude", "timeout": 120 }]
       }
     ]
   }
 }
 ```
 
-`hook install` writes the fastest command it can find: `node_modules/.bin/rulecop` if the project has rulecop installed (referenced through `${CLAUDE_PROJECT_DIR}`, `$(git rev-parse --show-toplevel)` or `$GEMINI_PROJECT_DIR`), else a global `rulecop` on your PATH by absolute path, else `npx -y rulecop@<version>`. The npx fallback works but downloads on first use and adds startup time to every tool call, so `npm i -D rulecop` (or `-g`) and re-run `hook install` if you use the hooks a lot. `--command` overrides all of this.
+`hook install` writes the fastest command it can find: `node_modules/.bin/rulecop` if the project has rulecop installed (referenced through `${CLAUDE_PROJECT_DIR}`, `$(git rev-parse --show-toplevel)` or `$GEMINI_PROJECT_DIR`), else a global `rulecop` on your PATH by absolute path, else `npx -y rulecop@<version>` as above. The npx fallback works but downloads on first use and adds startup time to every tool call, so `npm i -D rulecop` (or `-g`) and re-run `hook install` if you use the hooks a lot. With a local install, the command is wrapped: if a teammate clones the repo without running `npm install`, the hook prints "rulecop is not installed in this project … Run npm install." and lets the call through, instead of failing on every tool call. `--command` overrides all of this.
 
-- **PreToolUse** denies a Bash command that matches a `forbid_command` rule, or an edit to a `protect_path` file, before it runs. The agent gets the rule and its source line as the reason.
-- **Stop** runs the full check when the agent tries to finish. If a fixable rule failed (pattern, path, required command), it sends the agent back once with the evidence. If the agent stops again with rules still broken, rulecop lets it stop and shows you a warning instead of looping. A forbidden command that already ran can't be undone, so it is reported, not used to block.
+- **PreToolUse** denies a Bash command that matches a confirmed `forbid_command` rule, or an edit to a file covered by a confirmed `protect_path` rule, before it runs. The agent gets the rule and its source line as the reason.
+- **Stop** runs the full check when the agent tries to finish. If a confirmed, fixable rule failed (pattern, path, required command), it sends the agent back once with the evidence. If the agent stops again with rules still broken, rulecop lets it stop and shows you a warning instead of looping. A forbidden command that already ran can't be undone, so it is reported, not used to block.
 
 Other agents, both confirmed against their docs:
 
@@ -230,20 +250,22 @@ CI has no agent session, so only the diff-based rules (patterns and paths) are c
 1. `init` splits the instruction files into list items and sentences, skips headings, code blocks and descriptive lines, and runs detectors for the rule shapes that showed up most in the corpus: required commands, protected paths, force-push and branch rules, `X` not `Y`, commit format and attribution, tests or changelog with changes, file length, secrets. It reads your `package.json` scripts to find the test, lint and typecheck commands. No LLM unless you pass `--llm`; `.rulecop.yml` is the source of truth from then on.
 2. `check` reads `git diff --unified=0` plus untracked files for added lines and touched paths, and reads the session transcript for every shell command and file edit the agent made, in order, with whether each call succeeded or was blocked.
 3. Each rule is evaluated against those two inputs and printed with evidence: `file:line` for code, the command for commands, the last edit for required commands.
+4. The hooks load the same config, keep only confirmed rules, and check one tool call (PreToolUse) or the whole session (Stop). In PreToolUse, command regexes run with a time limit, so a slow pattern can't stall every shell call; a rule that times out is skipped with a warning.
 
 ## Limits
 
-- Without `--llm`, `init` checks very little of a real CLAUDE.md: 2–4% of real rules on blind samples (see the table above), and more than half of its checks on those samples were wrong. Read the generated file. With `--llm` it can route the rest to judge rules, but I haven't measured their accuracy.
+- Without `--llm`, `init` checks very little of a real CLAUDE.md: 2–4% of real rules on blind samples (see the table above), and most of its checks on those samples were wrong. Read the generated file. With `--llm` it can route the rest to judge rules, but I haven't measured their accuracy.
 - Judge rules depend on the LLM. The quote check stops invented evidence; it doesn't stop a wrong reading of real evidence.
 - Claude Code doesn't publish a schema for its session JSONL. rulecop reads the `tool_use` / `tool_result` blocks that current transcripts contain ([where they live](https://code.claude.com/docs/en/claude-directory)); the fixture is shaped on transcripts from Claude Code 2.1.x as described in [this walkthrough](https://frederick-douglas-pearce.github.io/blog/2026/reading-a-claude-code-session-line-by-line/). A format change can break it.
 - Codex rollout files are not documented at all, and OpenAI says the transcript "isn't a stable interface". Codex support is built from third-party write-ups and tested only against a fixture shaped on them, not against a live Codex session.
+- The hooks have been tested by feeding them the documented hook input, not inside live Claude Code, Codex or Gemini sessions.
 - Gemini CLI transcripts aren't read (format not confirmed). Cursor, opencode and other agents aren't supported.
 - On Windows, Claude Code names project folders with a hash, so session auto-discovery won't find them. Pass `--transcript`. CI runs on Linux and macOS only.
 - The default diff is your whole working tree, so your own uncommitted changes are checked along with the agent's.
 - Command rules match the command text. A forbidden command hidden inside a script (`npm run deploy` that force-pushes) isn't seen, and a forbidden command quoted in a commit message is flagged.
-- Edits the agent makes through Bash (`sed -i`, `echo >`) don't count as edits for "run the tests after your last edit". The changed file still shows up in the diff checks.
+- Edits the agent makes through Bash (`sed -i`, `echo >`) don't count as edits for "run the tests after your last edit", and the PreToolUse hook doesn't see them as edits to protected paths. The changed file still shows up in the diff checks.
 - Function length ("functions under 50 lines") needs a parser; `max_file_lines` only measures whole files.
-- Hooks are a guardrail, not a sandbox. An agent that is set on getting around a rule can find a command the pattern doesn't match. If the hook itself can't run (no network for `npx`, a crash), the agents treat that as a non-blocking error and the tool call goes ahead.
+- Hooks are a guardrail, not a sandbox. An agent that is set on getting around a rule can find a command the pattern doesn't match. If the hook itself can't run (no network for `npx`, a crash, the agent's hook timeout) or a rule's regex times out, the tool call goes ahead.
 
 ## Development
 
