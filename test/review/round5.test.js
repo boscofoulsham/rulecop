@@ -75,7 +75,7 @@ test('round5 control: a PreToolUse hook that fails denies the call; a Stop hook 
 
 // ---- R5-L1: outside: forms it still reads as inside ----------------------------------------------
 
-test('round5 R5-L1: `outside: tmp/` allows a dot glob that reaches .., and a cd that runs before an rm written earlier', { todo: 'R5-L1 in rulecop.review5.md' }, (t) => {
+test('round5 R5-L1: `outside: tmp/` allows a dot glob that reaches .., and a cd that runs before an rm written earlier', (t) => {
   const { ctx } = fsRepo(t);
   const out = (c) => builtinViolation(ban('rm-rf', ['tmp/']), c, ctx);
   // dash (Debian/Ubuntu /bin/sh) and bash before 5.2 expand tmp/.?/src to tmp/../src
@@ -91,7 +91,7 @@ test('round5 R5-L1: `outside: tmp/` allows a dot glob that reaches .., and a cd 
 
 // ---- R5-L2: core.hooksPath to a folder in the repo that holds no hooks -----------------------------
 
-test('round5 R5-L2: a core.hooksPath naming an existing folder with no hooks, or one that exists only below the shell folder', { todo: 'R5-L2 in rulecop.review5.md' }, (t) => {
+test('round5 R5-L2: a core.hooksPath naming an existing folder with no hooks, or one that exists only below the shell folder', (t) => {
   const { root, ctx } = fsRepo(t);
   const off = (c, x = ctx) => builtinViolation(ban('skip-hooks'), c, x);
   // git 2.43: each of these commits without running .git/hooks/pre-commit
@@ -105,7 +105,7 @@ test('round5 R5-L2: a core.hooksPath naming an existing folder with no hooks, or
 
 // ---- R5-L3: su spellings --------------------------------------------------------------------------
 
-test('round5 R5-L3: `su -c<script>` with the script attached, and `su <user> -- -c <script>`', { todo: 'R5-L3 in rulecop.review5.md' }, () => {
+test('round5 R5-L3: `su -c<script>` with the script attached, and `su <user> -- -c <script>`', () => {
   // util-linux su: both run the script (checked as root in the review container)
   assert.ok(builtinViolation(ban('force-push'), "su -c'git push -f' root"));
   assert.ok(builtinViolation(ban('force-push'), "su root -- -c 'git push -f'"));
@@ -113,14 +113,14 @@ test('round5 R5-L3: `su -c<script>` with the script attached, and `su <user> -- 
 
 // ---- R5-L4: trap ----------------------------------------------------------------------------------
 
-test('round5 R5-L4: a command in a trap string is not read', { todo: 'R5-L4 in rulecop.review5.md' }, () => {
+test('round5 R5-L4: a command in a trap string is not read', () => {
   assert.ok(builtinViolation(ban('force-push'), "trap 'git push -f' EXIT"));
   assert.ok(builtinViolation(ban('reset-hard'), 'trap -- "git reset --hard" EXIT'));
 });
 
 // ---- R5-L5: a long rm target list makes the hook slow enough to time out --------------------------
 
-test('round5 R5-L5: the hook takes about 5 ms per 1,000 bytes of rm targets (a 6 MB command passes the 30 s timeout)', { todo: 'R5-L5 in rulecop.review5.md' }, (t) => {
+test('round5 R5-L5: the hook takes about 5 ms per 1,000 bytes of rm targets (a 6 MB command passes the 30 s timeout)', (t) => {
   const r = repo(t, { 'AGENTS.md': '- Never `rm -rf` outside `tmp/`.\n' });
   assert.equal(run(['init'], { cwd: r.root, home: r.home }).code, 0);
   assert.equal(run(['confirm', '--all'], { cwd: r.root, home: r.home }).code, 0);

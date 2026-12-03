@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { builtinViolation, tooComplex } from '../src/bans.js';
 import { extractRules } from '../src/extract.js';
 import { toolCallTargets } from '../src/hooks.js';
-import { repo, run, preToolUse } from './review/helpers.js';
+import { repo, run, preToolUse, git } from './review/helpers.js';
 
 const hit = (name, cmd, ctx) => builtinViolation([{ name, outside: [] }], cmd, ctx);
 const rules = (text) => extractRules([{ name: 'AGENTS.md', text }], '/nonexistent').rules.filter((r) => r.check);
@@ -152,11 +152,18 @@ test('R4-L3: --config-env on core.hooksPath, hooksPath outside the repo, every -
   }
 });
 
-test('R4-L3: in the hook, a relative core.hooksPath counts as hooks on only when that folder exists', (t) => {
+test('R4-L3 (changed in round 5, R5-L2): in the hook, a relative core.hooksPath counts as hooks on only when it is the folder git runs the repo\'s hooks from', (t) => {
   const r = forcePushRepo(t);
   mkdirSync(join(r.root, '.husky'));
   const deny = (cmd) => preToolUse(r.root, 'Bash', { command: cmd }, hookEnv(r)).denied;
+  // the repo runs its hooks from .git/hooks: pointing git at .husky (which exists) skips them
+  assert.ok(!deny('git -c core.hooksPath=.git/hooks commit -m x'));
+  assert.ok(deny('git -c core.hooksPath=.husky commit -m x'));
+  // once the repo itself uses .husky, that is the hooks folder
+  git(r.root, 'config', 'core.hooksPath', '.husky');
   assert.ok(!deny('git -c core.hooksPath=.husky commit -m x'));
+  assert.ok(!deny('git -c core.hooksPath=./.husky/ commit -m x'));
+  assert.ok(deny('git -c core.hooksPath=.git/hooks commit -m x'));
   assert.ok(deny('git -c core.hooksPath=nohooks commit -m x'));
   assert.ok(deny('git config core.hooksPath missing-dir'));
   assert.ok(deny('git --config-env=core.hooksPath=H commit -m x'));

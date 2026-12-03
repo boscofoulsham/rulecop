@@ -96,8 +96,9 @@ test('R3-L1: commandsIn records the VAR=value assignments in force for each comm
   const [a] = commandsIn('A=1 sudo B=2 env C=3 git status');
   assert.deepEqual(a.slice(0, 2), ['git', 'status']);
   assert.deepEqual([...a.env].sort(), ['A=1', 'B=2', 'C=3']);
-  const cmds = commandsIn('export X=1; ls');
-  assert.ok(cmds.every((c) => c.env.includes('X=1')));
+  // assignments on their own are passed to every command, for the variables the bans read
+  const cmds = commandsIn('export HUSKY=0; ls; git commit -m x');
+  assert.ok(cmds.every((c) => c.env.includes('HUSKY=0')));
 });
 
 test('R3-L1: the PowerShell hook strips backtick escapes before parsing', (t) => {
