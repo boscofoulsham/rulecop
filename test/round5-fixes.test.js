@@ -108,10 +108,11 @@ test('R5-L2: when the hooks folder is not known, only the usual hook folders cou
   assert.ok(off('git -c core.hooksPath=.githooks commit -m x'), '.githooks does not exist here');
   assert.ok(off('git -c core.hooksPath=.husky commit -m x', { ...ctx, cwd: join(root, 'tmp') }) === false, 'read from the root, not the shell folder');
   for (const p of ['.', 'src', '.git', 'tmp/cache']) assert.ok(off(`git -c core.hooksPath=${p} commit -m x`), p);
-  // git -C <other repo> or after a cd: the folders aren't looked up, the usual names are trusted
+  // git -C <other repo> or after a cd, with no way to ask git about that repo (no hooksFolderAt):
+  // the usual names aren't trusted without a look, so they count as off (R6-L2, fails closed)
   const k = { ...ctx, hooksFolder: () => ({ top: root, hooks: join(root, '.git/hooks') }) };
-  assert.ok(!off('git -C ../other -c core.hooksPath=.husky commit -m x', k));
-  assert.ok(!off('cd ../other && git -c core.hooksPath=.githooks commit -m x', k));
+  assert.ok(off('git -C ../other -c core.hooksPath=.husky commit -m x', k));
+  assert.ok(off('cd ../other && git -c core.hooksPath=.githooks commit -m x', k));
   assert.ok(off('git -C ../other -c core.hooksPath=src commit -m x', k));
 });
 

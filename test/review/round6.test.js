@@ -81,7 +81,7 @@ test('round6 control: git config set in exported variables, read per command (mu
 
 // ---- R6-L1: dot globs written with a POSIX class or an equivalence class ---------------------------
 
-test('round6 R6-L1: `outside: tmp/` allows a dot glob whose bracket uses [:class:] or [=.=]', { todo: 'R6-L1 in rulecop.review6.md' }, (t) => {
+test('round6 R6-L1: `outside: tmp/` allows a dot glob whose bracket uses [:class:] or [=.=]', (t) => {
   const { ctx } = hookRepo(t);
   // dash 0.5 expands each of these to tmp/../src (and bash with globskipdots off)
   for (const g of ['.[[:punct:]]', '.[[:print:]]', '.[[:graph:]]', '.[![:alpha:]]', '.[![:space:]]', '.[[=.=]]', '.[[:punct:]]*']) {
@@ -91,7 +91,7 @@ test('round6 R6-L1: `outside: tmp/` allows a dot glob whose bracket uses [:class
 
 // ---- R6-L2: hooksPath after git -C / --work-tree / cd trusts the usual names without looking ------
 
-test('round6 R6-L2: `git -C . -c core.hooksPath=.githooks commit` is allowed when .githooks does not exist (blocked in round 5)', { todo: 'R6-L2 in rulecop.review6.md' }, (t) => {
+test('round6 R6-L2: `git -C . -c core.hooksPath=.githooks commit` is allowed when .githooks does not exist (blocked in round 5)', (t) => {
   const { ctx } = hookRepo(t);
   const off = (c) => builtinViolation(ban('skip-hooks'), c, ctx);
   // git 2.43: each of these commits without running .git/hooks/pre-commit
@@ -103,7 +103,7 @@ test('round6 R6-L2: `git -C . -c core.hooksPath=.githooks commit` is allowed whe
 
 // ---- R6-L3: su <user> -- with a shell option that takes a value, or a long option, before -c --------
 
-test('round6 R6-L3: `su root -- -o errexit -c …` and `su root -- --norc -c …`', { todo: 'R6-L3 in rulecop.review6.md' }, () => {
+test('round6 R6-L3: `su root -- -o errexit -c …` and `su root -- --norc -c …`', () => {
   // util-linux su and runuser, root's shell bash: each ran the script in the review container
   const P = q1('git push -f');
   for (const c of [`su root -- -o errexit -c ${P}`, `su root -- --norc -c ${P}`, `runuser bob -- --noprofile -c ${P}`]) {
@@ -113,7 +113,7 @@ test('round6 R6-L3: `su root -- -o errexit -c …` and `su root -- --norc -c …
 
 // ---- R6-L4: a symlink reached through a glob, or followed by .. -------------------------------------
 
-test('round6 R6-L4: `outside: tmp/` with a symlink in tmp/ reached through a glob or followed by ..', { todo: 'R6-L4 in rulecop.review6.md' }, (t) => {
+test('round6 R6-L4: `outside: tmp/` with a symlink in tmp/ reached through a glob or followed by ..', (t) => {
   const { root, ctx } = hookRepo(t);
   mkdirSync(join(root, 'src', 'deep', 'x'), { recursive: true });
   symlinkSync('../src/deep', join(root, 'tmp', 'l'));
@@ -125,7 +125,7 @@ test('round6 R6-L4: `outside: tmp/` with a symlink in tmp/ reached through a glo
 
 // ---- R6-L5: zsh short forms hide the whole command ---------------------------------------------------
 
-test('round6 R6-L5: zsh short forms (`repeat N`, `if cond { … }`, `while cond { … }`) are not read', { todo: 'R6-L5 in rulecop.review6.md' }, () => {
+test('round6 R6-L5: zsh short forms (`repeat N`, `if cond { … }`, `while cond { … }`) are not read', () => {
   const hit = (c) => builtinViolation([...ban('rm-rf'), ...ban('force-push')], c);
   for (const c of ['repeat 2 { rm -rf / }', 'repeat 2 git push -f', 'if true { rm -rf / }', 'while true { git push -f }']) assert.ok(hit(c), c);
 });
