@@ -971,6 +971,9 @@ function coversCode(check, code) {
   const c = compiledCheck(check);
   if (!c) return false;
   if (c.bans && c.bans.some((b) => b.name === builtinFor(code))) return true;
+  // a hook switch on its own (`HUSKY=0`, `SKIP=<id>`, `core.hooksPath`): covered if the ban catches it on a commit
+  if (c.bans && /^(?:[A-Za-z_]\w*=\S*\s*)+$/.test(code.trim()) && commandMatches(c, `${sampleCommand(code.trim())} git commit -m x`)) return true;
+  if (c.bans && /^core\.hookspath\b/i.test(code) && commandMatches(c, `git -c ${/=/.test(code) ? sampleCommand(code) : 'core.hooksPath=/dev/null'} commit -m x`)) return true;
   // a bare flag (`--no-verify`, `--force`, `-rf`): covered if the ban catches it on the commands that take it
   if (c.bans && /^-/.test(code) && ['git commit', 'git push', 'git reset', 'rm'].some((cmd) => commandMatches(c, `${cmd} ${code} x`))) return true;
   if (check.type === 'forbid_command' || check.type === 'require_command') return isCommandLike(code) && commandMatches(c, sampleCommand(code));
@@ -1044,6 +1047,18 @@ const VERBS_BY_TYPE = {
   commit_message: /^(?:use|using|add|adding|write|writing|include|including|put)$/i,
 };
 
+// code spans blanked out (same length), so searching for punctuation doesn't stop inside one
+function maskCode(t) {
+  return t.replace(/`[^`]*`/g, (m) => '`' + 'x'.repeat(m.length - 2) + '`');
+}
+
+// where examples of a wider thing start
+const EXAMPLE_MARK = /\b(?:such\s+as|like|e\.g\.?|for\s+example|including)\s|\(\s*(?:e\.g\.?|for\s+example)/i;
+// "types over interfaces", "prefer `type` over `interface`": [verb, preferred, the other side]
+const TERSE_OVER = /^((?:always\s+)?(?:prefer|use|choose|favou?r)\s+)?((?:`[^`]*`|[\w'-]+)(?:\s+(?:`[^`]*`|[\w'-]+)){0,2})\s+over\s+(.+)$/i;
+// what a "use X" names that isn't an instruction of its own ("use the `logging` module")
+const GENERIC_NOUN = /^(?:modules?|functions?|methods?|class(?:es)?|librar(?:y|ies)|packages?|commands?|tools?|helpers?|utils?|utilit(?:y|ies)|versions?|apis?|wrappers?|instead|script|scripts|binary|binaries|option|options|flags?|syntax|form|forms|variant|variants|equivalent|alternative)$/;
+
 function shortText(t, max = 70) {
   const x = t
     .replace(/\s+/g, ' ')
@@ -1059,7 +1074,7 @@ function directiveClauses(full) {
   // "e.g. `x`" and "i.e. X" don't end a sentence
   const prot = full.replace(/\b(e\.g|i\.e|etc|vs)\./gi, (m) => m.replace(/\./g, '\u2024'));
   for (const sentence of prot.split(/(?<=[.!?])\s+(?=[A-Z`"(])/).map((x) => x.replace(/\u2024/g, '.'))) {
-    for (const c of sentence.split(/;\s*|\s[-–—]\s|,\s*(?:and\s+|but\s+|or\s+)?(?=(?:never|don'?t|do\s+not|avoid|always|use|prefer|instead|make\s+sure|ensure)\b)/i)) {
+    for (const c of sentence.split(/;\s*|\s[-–—]\s|,\s*(?:and\s+|but\s+|or\s+)?(?=(?:never|don'?t|do\s+not|avoid|always|use|prefer|instead|make\s+sure|ensure|(?:you|we)\s+(?:should(?:n'?t|\s+not)|must(?:n'?t|\s+not)|can'?t|cannot|never|don'?t|do\s+not))\b)/i)) {
       const t = c.trim();
       if (!t) continue;
       // "run `x` and fix what it reports": a second instruction joined with "and" (only outside a ban,
@@ -1110,8 +1125,40 @@ export function ruleParts(full, { hasBan = false } = {}) {
     parts.push(p);
   };
   for (const c of partCodes(full)) add({ text: '`' + c + '`', code: c });
+  // Codes given as examples of something wider ("nested service yields such as `x`", "other web
+  // servers (`y`, etc.)"): the wider thing is a part, and a check made from the example doesn't cover it.
+  const exampleParts = (tail, codes, clause) => {
+    if (!codes.length) return;
+    const ex = tail.search(EXAMPLE_MARK);
+    const first = tail.indexOf('`');
+    if (ex !== -1 && ex < first) {
+      const wider = tail.slice(0, ex).replace(/[\s,(]+$/, '');
+      const at = clause.indexOf(wider);
+      if (wider.split(/\s+/).filter((w) => w.length >= 4 && !PART_STOP.has(w.toLowerCase())).length) add({ text: shortText(at !== -1 ? clause.slice(0, at + wider.length) : wider), clause: true, core: wider, example: true });
+    }
+    if (/`[^`]*`\)?\s*,?\s*(?:and\s+so\s+on|etc)\b/i.test(tail)) add({ text: `whatever "etc." stands for after ${codes.map((c) => '`' + c + '`').join(', ')}`, open: true });
+  };
+  // the other side of an alternative ("use X rather than Y", "prefer X over Y", "types over interfaces"): Y is banned too
+  const otherSide = (clause, y) => {
+    let t = y.replace(/\([^)]*\)?/g, ' ');
+    // up to the end of the sentence, a reason or condition, or the next "and `x` instead of" pair
+    const end = maskCode(t).search(new RegExp(`[.;:](?:\\s|$)|${BAN_END.source}|\\s(?:${QUALIFIER.source.slice(4, -3)})\\b|,\\s*(?:and\\s+)?(?=[^,]*\\b(?:instead\\s+of|rather\\s+than)\\b)`, 'i'));
+    if (end > 0) t = t.slice(0, end);
+    t = t.replace(/[\s,]+$/, '').trim();
+    const codes = codeSpans(t);
+    for (const c of codes) add({ text: '`' + c + '`', code: c });
+    if (codes.length) exampleParts(t, codes, clause);
+    else if (t && /[a-z]{3}/i.test(t)) add({ text: shortText(clause.replace(/\([^)]*\)?/g, ' ')), code: null, core: t });
+  };
   for (const clause of directiveClauses(full)) {
     const lead = clause.replace(/^(?:\w+(?:\s+\w+){0,3}:\s+)/, '');
+    // "Name things for what they mean, not how they are built: `A`, not `B`": the codes illustrate the instruction before the colon
+    // ... and "Describe what the code does (e.g. `fix: x`, not `fix: y`)": the codes in the parentheses are examples
+    const colon = clause.match(/^([^`:]+?):\s+(?=[^`]*`)/);
+    const paren = lead.match(/^([^`(]+?)\s*\(\s*(?:e\.g\.?|for\s+example|such\s+as)[,\s][^)]*`/i);
+    const principle = colon && colon[1].trim().split(/\s+/).length >= 5 ? colon[1] : paren && paren[1].trim().split(/\s+/).length >= 3 ? paren[1] : null;
+    const pText = principle ? principle.replace(LEADING_CLAUSE, '').trim() : '';
+    if (principle && (IMPERATIVE_START.test(pText) || MORE_IMPERATIVES.test(pText) || DIRECTIVE_NEG.test(pText) || POSITIVE_DIRECTIVE.test(pText))) add({ text: shortText(principle), clause: true, core: principle, example: true });
     let neg = clause.match(DIRECTIVE_NEG);
     // "it never boards", "which must not ...": describes something, doesn't tell the agent anything
     if (neg && /\b(?:it|this|that|which|they|he|she|there)\s+(?:will\s+|would\s+|can\s+|could\s+)?$/i.test(clause.slice(0, neg.index))) neg = null;
@@ -1127,11 +1174,12 @@ export function ruleParts(full, { hasBan = false } = {}) {
       let tail = clause
         .slice(neg.index + neg[0].length)
         .replace(/^\s*\w+:\s*/, '')
-        .replace(/^\s*(?:ever\s+|directly\s+|manually\s+)*(?:using|use|adding|add|writing|write|introducing|introduce|leaving|leave|running|run|calling|call|invoking|invoke|creating|create)\s+/i, '');
-      const end = tail.slice(1).search(BAN_END);
+        .replace(/^\s*(?:ever\s+|directly\s+|manually\s+|be\s+)*(?:using|use|adding|add|writing|write|introducing|introduce|leaving|leave|running|run|calling|call|invoking|invoke|creating|create)\s+/i, '');
+      const end = maskCode(tail).slice(1).search(BAN_END);
       if (end !== -1) tail = tail.slice(0, end + 1);
       const codes = codeSpans(tail);
       for (const c of codes) add({ text: '`' + c + '`', code: c });
+      exampleParts(tail, codes, clause);
       const items = listItems(tail)
         .map((x) => x.replace(/^["'“‘]+|["'”’]+$/g, '').replace(/[()]/g, '').trim())
         .filter((x) => x && !x.includes('`') && /^[a-z]/i.test(x) && !QUALIFIER.test(x) && !/\betc\b|\be\.g\b|\bi\.e\b/i.test(x));
@@ -1139,14 +1187,39 @@ export function ruleParts(full, { hasBan = false } = {}) {
       else if (!codes.length) {
         // one instruction in words ("avoid editing them"): its verb says what kind of check covers it
         const verb = (tail.trim().match(/^[a-z-]+/i) || [''])[0];
-        add({ text: shortText(`${clause.slice(0, neg.index + neg[0].length)} ${tail.trim()}`), clause: true, verb });
+        const at = clause.indexOf(tail.trim());
+        const said = `${clause.slice(0, neg.index + neg[0].length)} ${tail.trim()}`;
+        add({ text: shortText(at !== -1 ? clause.slice(0, at + tail.trim().length) : said), clause: true, verb, core: shortText(said) });
       }
       continue;
     }
     const bare = lead.replace(LEADING_CLAUSE, '').replace(/^(?:on|in|during|with|without|at)\b[^,]{0,80},\s*/i, '');
-    if (!(IMPERATIVE_START.test(bare) || MORE_IMPERATIVES.test(bare) || POSITIVE_DIRECTIVE.test(clause))) continue;
+    const imperative = IMPERATIVE_START.test(bare) || MORE_IMPERATIVES.test(bare);
+    const directive = imperative || POSITIVE_DIRECTIVE.test(clause);
+    const alts = directive ? [...clause.matchAll(/\b(?:instead\s+of|rather\s+than)\s+/gi)] : [];
+    const over = bare.match(TERSE_OVER);
+    for (const m of alts) otherSide(clause, clause.slice(m.index + m[0].length));
+    if (!alts.length && over && (over[1] || !imperative)) otherSide(clause, over[3]);
+    if (!(imperative || POSITIVE_DIRECTIVE.test(clause))) continue;
     // "use `anyio`, not ..." / "prefer `type`": the alternative to a ban
-    if (hasBan && (/^(?:use|prefer|instead|try)\b/i.test(lead.replace(LEADING_CLAUSE, '')) || /\b(?:instead|rather\s+than|over)\b/i.test(clause))) continue;
+    if (hasBan && (/^(?:use|prefer|instead|try)\b/i.test(lead.replace(LEADING_CLAUSE, '')) || /\b(?:instead|rather\s+than|over)\b/i.test(clause))) {
+      // ... unless it asks for more than the thing to use instead ("Use keyword-only `session` parameters")
+      const obj = bare.match(/^use\s+(.+)$/i);
+      if (obj && !/\b(?:instead|rather\s+than|over)\b/i.test(clause)) {
+        let o = obj[1];
+        const stop = maskCode(o).slice(1).search(new RegExp(`${DO_END.source}|\\s(?:${QUALIFIER.source.slice(4, -3)})\\b|[.;:,]`, 'i'));
+        if (stop !== -1) o = o.slice(0, stop + 1);
+        // only a code with words that ask for more ("keyword-only `session` parameters"); a name or a
+        // list of choices ("pnpm", "proper types or `unknown`") is the thing to use instead
+        const words = !o.includes('`') || /\s(?:or|and)\s/i.test(maskCode(o)) ? [] : o
+          .replace(/`[^`]*`/g, ' ')
+          .toLowerCase()
+          .split(/[^a-z0-9_-]+/)
+          .filter((w) => w.length >= 4 && !PART_STOP.has(w) && !GENERIC_NOUN.test(w));
+        if (words.length) add({ text: shortText(clause), clause: true, core: words.join(' ') });
+      }
+      continue;
+    }
     // codes in "(or `x`)" and "(e.g. `x`)" are alternatives and examples; after "so"/"because" a reason
     let head = clause.replace(/\((?:or|e\.g\.|i\.e\.|for\s+example|such\s+as)\b[^)]*\)/gi, '');
     const cut = head.slice(1).search(DO_END);
@@ -1203,7 +1276,10 @@ function checkText(check) {
 
 /** Does `check` cover one of a rule's parts? */
 export function coversPart(check, part) {
+  if (part.open) return false;
   if (part.code) return coversCode(check, part.code);
+  // the wider thing an example stands for: a pattern made from the example doesn't name it
+  if (part.example) check = Object.fromEntries(Object.entries(check).filter(([k]) => !['pattern', 'forbid', 'require', 'command'].includes(k)));
   // a single verb ("squash", "edit") is covered when the check bans that action
   const one = part.clause ? part.verb || '' : part.text.trim();
   if (one && !/\s/.test(one) && VERBS_BY_TYPE[check.type] && VERBS_BY_TYPE[check.type].test(one)) {
