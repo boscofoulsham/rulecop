@@ -4,6 +4,8 @@ name: publish
 # First release: uses the NPM_TOKEN repository secret (a short-lived granular token
 # Bosco creates himself). After that, switch the package to npm trusted publishing
 # (OIDC) on npmjs.com and delete the token: this workflow already has id-token: write.
+# The trust relationship has to allow staging (`npm trust ... --allow-stage-publish`), or the
+# first OIDC release fails at `npm stage publish` (https://docs.npmjs.com/cli/v11/commands/npm-trust).
 on:
   workflow_dispatch:
 
@@ -20,7 +22,8 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@latest
+      # npm stage needs npm 11.15+; pin the major so the release job doesn't change under us
+      - run: npm install -g npm@11
       - run: npm ci
       - run: npm test
       # Stages the release; Bosco approves it with 2FA on npmjs.com > Staged Packages.
