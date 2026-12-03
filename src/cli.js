@@ -501,6 +501,11 @@ function cmdHookInstall(opts, remove = false) {
   return 0;
 }
 
+// YAML errors carry a code frame; a hook message needs only the first line
+function firstLine(msg) {
+  return String(msg).split('\n')[0].trim();
+}
+
 function parseHookInput(text) {
   if (!text.trim()) throw new UsageError('expected hook JSON on stdin');
   try {
@@ -527,8 +532,8 @@ async function cmdHookPreToolUse(opts) {
     // (except an edit to .rulecop.yml itself, so it can be fixed) and tell the user.
     const { paths } = toolCallTargets(input);
     const fixing = paths.length > 0 && paths.every((p) => resolve(input.cwd || root, p.path) === join(root, CONFIG_NAME));
-    const warning = `rulecop: ${CONFIG_NAME} can't be read (${e.message}), so rulecop is blocking tool calls until it is fixed. Fix it, or set RULECOP_DISABLE_HOOKS=1 to turn the hooks off.`;
-    const reason = fixing ? null : `rulecop blocked this because ${CONFIG_NAME} can't be read (${e.message}), so it can't check the project's rules. Fix ${CONFIG_NAME} (edits to it are allowed) or ask the user.`;
+    const warning = `rulecop: ${CONFIG_NAME} can't be read (${firstLine(e.message)}), so rulecop is blocking tool calls until it is fixed. Fix it, or set RULECOP_DISABLE_HOOKS=1 to turn the hooks off.`;
+    const reason = fixing ? null : `rulecop blocked this because ${CONFIG_NAME} can't be read (${firstLine(e.message)}), so it can't check the project's rules. Fix ${CONFIG_NAME} (edits to it are allowed) or ask the user.`;
     err(`${warning}\n`);
     out(JSON.stringify(preToolOutput(agent, reason, warning)) + '\n');
     return 0;
@@ -573,7 +578,7 @@ async function cmdHookStop(opts) {
     config = root ? loadConfig(root) : null;
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
-    out(JSON.stringify(stopOutput(agent, { block: false, warning: `rulecop: ${CONFIG_NAME} can't be read (${e.message}), so no rules were checked this session. Fix it and run \`rulecop check\`.` })) + '\n');
+    out(JSON.stringify(stopOutput(agent, { block: false, warning: `rulecop: ${CONFIG_NAME} can't be read (${firstLine(e.message)}), so no rules were checked this session. Fix it and run \`rulecop check\`.` })) + '\n');
     return 0;
   }
   if (!config) {
