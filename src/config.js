@@ -43,6 +43,9 @@ export function normalizeConfig(raw, file = CONFIG_NAME) {
     if (ids.has(id)) throw new ConfigError(`${where}: duplicate id "${id}"`);
     ids.add(id);
     const rule = { id, text: r.rule ? String(r.rule) : id, source: r.source ? String(r.source) : null, proposedBy: r.proposed_by ? String(r.proposed_by) : null };
+    // only rules a person has confirmed (`rulecop confirm`, or by hand) are enforced by the hooks
+    if (r.confirmed !== undefined && typeof r.confirmed !== 'boolean') throw new ConfigError(`${where}: confirmed must be true or false`);
+    rule.confirmed = r.confirmed === true;
     if (r.manual !== undefined && r.manual !== null && r.manual !== false) {
       out.push({ ...rule, manual: String(r.manual === true ? 'marked manual' : r.manual) });
       return;

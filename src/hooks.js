@@ -16,13 +16,16 @@
 //   output { "decision": "deny", "reason": "..." }; AfterAgent deny forces a retry with reason as the new prompt.
 //   shell tool is run_shell_command; file tools write_file and replace take tool_input.file_path.
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
 import { join, dirname, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { commandViolations, pathViolations, toRepoPath } from './checks.js';
 import { parseApplyPatch } from './transcripts/codex.js';
 
 export const AGENTS = ['claude', 'codex', 'gemini'];
+
+/** A settings file rulecop won't touch (bad JSON, unexpected shape); printed without a stack trace. */
+export class HookConfigError extends Error {}
 const MARK = 'rulecop';
 
 export function defaultCommand(version) {
@@ -44,7 +47,7 @@ const PROJECT_DIR = { claude: '${CLAUDE_PROJECT_DIR}', codex: '$(git rev-parse -
 export function resolveHookCommand(agent, root, { scope = 'project', version, env = process.env } = {}) {
   const local = join(root, 'node_modules', '.bin', 'rulecop');
   if (scope !== 'user' && existsSync(local)) {
-    return { command: `"${PROJECT_DIR[agent]}/node_modules/.bin/rulecop"`, kind: 'local', why: `found ${relative(root, local)}` };
+    return { command: `"${PROJECT_DIR[agent]}/node_modules/.bin/rulecop"`, kind: 'local', bin: `${PROJECT_DIR[agent]}/node_modules/.bin/rulecop`, why: `found ${relative(root, local)}` };
   }
   for (const dir of (env.PATH || '').split(delimiter)) {
     if (!dir || /[\\/]_npx[\\/]|[\\/]\.npm[\\/]|node_modules[\\/]\.bin/.test(dir)) continue;
@@ -61,6 +64,23 @@ export function resolveHookCommand(agent, root, { scope = 'project', version, en
     }
   }
   return { command: defaultCommand(version), kind: 'npx', why: 'no local or global install found; npx downloads it on first use' };
+}
+
+// no apostrophes or double quotes: the text sits inside quotes in a shell command
+export const NOT_INSTALLED = 'rulecop is not installed in this project (no node_modules/.bin/rulecop), so its hook checked nothing. Run npm install.';
+
+/**
+ * The command string for one hook. A project-local install is wrapped so that a teammate who
+ * cloned the repo but hasn't run npm install gets one clear warning (as systemMessage, which
+ * Claude Code, Codex and Gemini CLI all show to the user) and the tool call goes ahead, instead
+ * of "sh: not found" on every call. Hooks run through sh -c (Git Bash on Windows):
+ * https://code.claude.com/docs/en/hooks ("Shell form").
+ */
+export function hookCommand(resolved, agent, sub) {
+  const r = typeof resolved === 'string' ? { command: resolved } : resolved;
+  if (r.kind !== 'local' || !r.bin) return `${r.command} hook ${sub} --agent ${agent}`;
+  const msg = JSON.stringify({ systemMessage: NOT_INSTALLED });
+  return `r="${r.bin}"; if [ -x "$r" ]; then "$r" hook ${sub} --agent ${agent}; else echo "${NOT_INSTALLED}" >&2; echo '${msg}'; fi`;
 }
 
 export function settingsTarget(agent, root, scope = 'project', env = process.env) {
@@ -81,9 +101,9 @@ export function settingsTarget(agent, root, scope = 'project', env = process.env
   throw new Error(`unknown agent "${agent}" (use ${AGENTS.join(', ')})`);
 }
 
-/** The hook groups rulecop adds, per agent. */
+/** The hook groups rulecop adds, per agent. `cmd` is a command string or resolveHookCommand()'s result. */
 export function hookEntries(agent, cmd) {
-  const h = (sub, timeout) => ({ type: 'command', command: `${cmd} hook ${sub} --agent ${agent}`, timeout });
+  const h = (sub, timeout) => ({ type: 'command', command: hookCommand(cmd, agent, sub), timeout });
   if (agent === 'claude') {
     return {
       PreToolUse: { matcher: 'Bash|PowerShell|Edit|Write|NotebookEdit', hooks: [h('pre-tool-use', 30)] },
@@ -109,20 +129,35 @@ function isOurs(group) {
 function readJson(path) {
   if (!existsSync(path)) return { exists: false, data: {} };
   const text = readFileSync(path, 'utf8');
-  if (!text.trim()) return { exists: true, data: {} };
+  if (!text.trim()) return { exists: true, data: {}, text };
+  let data;
   try {
-    return { exists: true, data: JSON.parse(text), text };
+    data = JSON.parse(text);
   } catch (err) {
-    throw new Error(`${path} is not valid JSON (${err.message}); not touching it`);
+    throw new HookConfigError(`${path} is not valid JSON (${err.message}); not touching it`);
   }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HookConfigError(`${path} is not a JSON object; not touching it`);
+  return { exists: true, data, text };
 }
 
-/** Returns { before, after, changed } without writing anything. */
+// keep the file's own indentation (2 spaces, 4 spaces or tabs)
+function indentOf(text) {
+  const m = text && text.match(/^[{[]\s*?\n([ \t]+)\S/);
+  return m ? m[1] : 2;
+}
+
+/** Returns { before, after, changed, empty } without writing anything. */
 export function planInstall(agent, path, cmd, { remove = false } = {}) {
   const { exists, data, text } = readJson(path);
   const after = JSON.parse(JSON.stringify(data));
-  if (after.hooks && typeof after.hooks !== 'object') throw new Error(`${path}: "hooks" is not an object; not touching it`);
+  if (after.hooks !== undefined && (typeof after.hooks !== 'object' || after.hooks === null || Array.isArray(after.hooks))) {
+    throw new HookConfigError(`${path}: "hooks" is not an object; not touching it`);
+  }
   after.hooks = after.hooks || {};
+  for (const event of Object.keys(hookEntries(agent, 'x'))) {
+    const v = after.hooks[event];
+    if (v !== undefined && !Array.isArray(v)) throw new HookConfigError(`${path}: hooks.${event} should be a list of hook groups, but it is ${v === null ? 'null' : typeof v}; fix it by hand, rulecop won't touch it`);
+  }
   for (const event of Object.keys(after.hooks)) {
     if (Array.isArray(after.hooks[event])) {
       after.hooks[event] = after.hooks[event].filter((g) => !isOurs(g));
@@ -135,18 +170,38 @@ export function planInstall(agent, path, cmd, { remove = false } = {}) {
     }
   }
   if (!Object.keys(after.hooks).length) delete after.hooks;
-  const beforeText = exists ? text || '' : null;
-  const afterText = JSON.stringify(after, null, 2) + '\n';
-  const changed = beforeText === null ? !remove : JSON.stringify(data) !== JSON.stringify(after);
-  return { exists, before: data, after, afterText, changed };
+  const afterText = JSON.stringify(after, null, indentOf(text)) + '\n';
+  const changed = !exists ? !remove : JSON.stringify(data) !== JSON.stringify(after);
+  // after uninstall, a file holding nothing but {} is removed rather than left behind
+  const empty = remove && Object.keys(after).length === 0;
+  return { exists, before: data, after, afterText, changed, empty };
 }
 
-export function applyInstall(path, plan, now = new Date()) {
+/** Where backups go: outside the repo, so they are never committed (settings.local.json can hold tokens). */
+export function backupDir(env = process.env) {
+  return join(env.RULECOP_BACKUP_DIR || join(env.HOME || homedir(), '.rulecop', 'backups'));
+}
+
+export function applyInstall(path, plan, now = new Date(), env = process.env) {
   let backup = null;
   if (plan.exists) {
     const stamp = now.toISOString().replace(/[:.]/g, '-');
-    backup = `${path}.rulecop-backup-${stamp}`;
-    copyFileSync(path, backup);
+    const dir = backupDir(env);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const name = resolve(path).replace(/^[A-Za-z]:/, '').replace(/[\\/]+/g, '_').replace(/^_+/, '');
+    backup = join(dir, `${name}.${stamp}.${process.pid}`);
+    writeFileSync(backup, readFileSync(path), { mode: 0o600 });
+  }
+  if (plan.empty) {
+    if (existsSync(path)) unlinkSync(path);
+    // and the .claude/.codex/.gemini folder, if rulecop's file was the only thing in it
+    const dir = dirname(path);
+    try {
+      if (/^\.(claude|codex|gemini)$/.test(dir.split(/[\\/]/).pop()) && !readdirSync(dir).length) rmdirSync(dir);
+    } catch {
+      // leave it
+    }
+    return backup;
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, plan.afterText);
@@ -174,7 +229,7 @@ export function readStdin() {
   });
 }
 
-/** Extract { command, paths } from a PreToolUse/BeforeTool payload for any supported agent. */
+/** Extract { command, paths: [{ path, op }] } from a PreToolUse/BeforeTool payload for any supported agent. */
 export function toolCallTargets(input) {
   const name = input.tool_name || '';
   const ti = input.tool_input || {};
@@ -184,22 +239,23 @@ export function toolCallTargets(input) {
     else if (Array.isArray(ti.command)) out.command = ti.command.join(' ');
     else if (typeof ti.cmd === 'string') out.command = ti.cmd;
   } else if (name === 'apply_patch') {
-    out.paths = parseApplyPatch(ti.command || ti.input || ti.patch || '').map((f) => f.path);
+    out.paths = parseApplyPatch(ti.command || ti.input || ti.patch || '').map((f) => ({ path: f.path, op: f.op }));
   } else if (['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'write_file', 'replace'].includes(name)) {
     const p = ti.file_path || ti.notebook_path || ti.path;
-    if (p) out.paths.push(p);
+    if (p) out.paths.push({ path: p, op: null });
   }
   return out;
 }
 
-export function preToolDecision(config, input, root) {
+export function preToolDecision(config, input, root, { onSlow } = {}) {
   const { command, paths } = toolCallTargets(input);
   const hits = [];
-  if (command) for (const r of commandViolations(config, command)) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+  if (command) for (const r of commandViolations(config, command, { onSlow })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
   for (const p of paths) {
-    const abs = isAbsolute(p) ? p : resolve(input.cwd || root, p);
+    const abs = isAbsolute(p.path) ? p.path : resolve(input.cwd || root, p.path);
     const rel = toRepoPath(abs, root);
-    for (const r of pathViolations(config, rel)) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${rel}]`);
+    const isNew = p.op ? p.op === 'add' && !existsSync(abs) : !existsSync(abs);
+    for (const r of pathViolations(config, rel, { isNew })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${rel}]`);
   }
   if (!hits.length) return null;
   return `rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}\nFind another way that follows the rule, or ask the user.`;
