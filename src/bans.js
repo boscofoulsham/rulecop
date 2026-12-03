@@ -78,14 +78,22 @@ function resetHard(argv) {
 }
 
 // A core.hooksPath that turns hooks off: empty, /dev/null, nul, or any path outside the repo
-// (absolute, ~ or a variable), which fails closed. Relative paths (.githooks, .husky) keep hooks on.
-function hooksOff(value) {
+// (absolute, ~, a variable, or a relative path that leads out with ..), which fails closed.
+// Relative paths inside the repo (.githooks, .husky) keep hooks on; in the hook, where the folder
+// can be looked at (ctx.exists), only if that folder exists: git reads a relative core.hooksPath
+// from the top of the work tree (https://git-scm.com/docs/githooks), and a missing folder runs no hooks.
+function hooksOff(value, ctx = {}) {
   const v = String(value).trim();
-  return v === '' || /^(?:\/|~|\$|[A-Za-z]:|nul$)/i.test(v);
+  if (v === '' || /^(?:\/|~|\$|`|[A-Za-z]:|nul$)/i.test(v) || v.includes('$')) return true;
+  const n = posix.normalize(v.replace(/\\/g, '/'));
+  if (n === '..' || n.startsWith('../')) return true;
+  if (ctx.exists && ctx.root) return ![ctx.root, ctx.cwd].some((d) => d && ctx.exists(posix.join(String(d).replace(/\\/g, '/'), n)));
+  return false;
 }
-function hooksPathConfig(c) {
-  const m = String(c).match(/^\s*core\.hookspath(?:=(.*))?$/is);
-  return m ? hooksOff(m[1] ?? '') : false;
+const HOOKS_PATH = /^\s*core\.hookspath(?:=(.*))?$/is;
+function hooksPathConfig(c, ctx) {
+  const m = String(c).match(HOOKS_PATH);
+  return m ? hooksOff(m[1] ?? '', ctx) : false;
 }
 
 // Environment variables that make a hook manager skip its hooks:
@@ -94,7 +102,7 @@ function hooksPathConfig(c) {
 //   pre-commit SKIP=<hook ids> (https://pre-commit.com/#temporarily-disabling-hooks)
 //   git        GIT_CONFIG_PARAMETERS / GIT_CONFIG_KEY_<n> setting core.hooksPath
 const HOOK_RUNNING = new Set(['commit', 'push', 'merge', 'rebase', 'am', 'cherry-pick', 'revert', 'pull', 'checkout', 'switch']);
-function envSkipsHooks(env) {
+function envSkipsHooks(env, ctx) {
   const vars = {};
   for (const e of env || []) {
     const i = e.indexOf('=');
@@ -107,21 +115,23 @@ function envSkipsHooks(env) {
   if (vars.GIT_CONFIG_PARAMETERS && /core\.hookspath/i.test(vars.GIT_CONFIG_PARAMETERS)) return true;
   for (const [k, v] of Object.entries(vars)) {
     const n = k.match(/^GIT_CONFIG_KEY_(\d+)$/);
-    if (n && /^core\.hookspath$/i.test(v) && hooksOff(vars[`GIT_CONFIG_VALUE_${n[1]}`] ?? '')) return true;
+    if (n && /^core\.hookspath$/i.test(v) && hooksOff(vars[`GIT_CONFIG_VALUE_${n[1]}`] ?? '', ctx)) return true;
   }
   return false;
 }
 
-function skipHooks(argv) {
+function skipHooks(argv, ban, ctx = {}) {
   const g = gitCommand(argv);
   if (!g) return false;
-  if (g.configs.some(hooksPathConfig)) return true;
-  if (HOOK_RUNNING.has(g.sub) && envSkipsHooks(argv.env)) return true;
+  if (g.configs.some((c) => hooksPathConfig(c, ctx))) return true;
+  // --config-env core.hooksPath=VAR: the path is in a variable rulecop can't read, so it fails closed
+  if (g.configEnvs.some((c) => /^\s*core\.hookspath=/i.test(c))) return true;
+  if (HOOK_RUNNING.has(g.sub) && envSkipsHooks(argv.env, ctx)) return true;
   if (g.sub === 'config') {
     // git config [--local|--global] core.hooksPath /dev/null
     const pos = scanArgs(g.args, { shortArg: 'f', longArg: ['file', 'blob', 'type', 'default', 'comment'] }).positionals;
     const k = pos.findIndex((p) => /^core\.hookspath$/i.test(p));
-    if (k !== -1 && pos[k + 1] !== undefined && hooksOff(pos[k + 1])) return true;
+    if (k !== -1 && pos[k + 1] !== undefined && hooksOff(pos[k + 1], ctx)) return true;
   }
   const commit = g.sub === 'commit';
   const s = scanArgs(g.args, commit ? { shortArg: 'mFCct', shortOptional: 'Su', longArg: ['message', 'file', 'reuse-message', 'reedit-message', 'fixup', 'squash', 'author', 'date', 'template', 'cleanup', 'trailer', 'pathspec-from-file'] } : {});
@@ -134,6 +144,11 @@ function skipHooks(argv) {
 function under(path, dir, ctx = {}) {
   const d = posix.normalize(String(dir).replace(/\\/g, '/')).replace(/^\.\/|\/+$/g, '');
   const raw = String(path).replace(/\\/g, '/');
+  // a variable, $( ), backticks (the lexer leaves `$(…)`) or a {a,b} brace list: the real target
+  // isn't known, so it counts as outside (fails closed)
+  if (/[$`{]/.test(raw)) return false;
+  // after a cd, or in a folder a wrapper chose, a relative path can't be read
+  if (ctx.cwdMoved && !raw.startsWith('/')) return false;
   const root = ctx.root ? String(ctx.root).replace(/\\/g, '/') : null;
   const inside = (rel) => {
     const p = posix.normalize(rel);
@@ -164,7 +179,8 @@ function rmRf(argv, { outside = [] } = {}, ctx = {}) {
   if (!recursive || !force) return false;
   if (!outside.length) return true;
   // "never rm -rf outside tmp/": allowed when every target is in one of the folders (or is the folder)
-  return !s.positionals.length || s.positionals.some((p) => !outside.some((d) => under(p, d, ctx)));
+  const c = argv.cwdMoved ? { ...ctx, cwdMoved: true } : ctx;
+  return !s.positionals.length || s.positionals.some((p) => !outside.some((d) => under(p, d, c)));
 }
 
 export const BUILTINS = {
@@ -186,7 +202,7 @@ export const BUILTINS = {
   'skip-hooks': {
     test: skipHooks,
     label: '--no-verify',
-    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath outside the repo (git -c core.hooksPath=/dev/null, git config core.hooksPath /dev/null), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
+    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath outside the repo or set from a variable (git -c core.hooksPath=/dev/null, git config core.hooksPath ../x, git --config-env core.hooksPath=VAR), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
   },
 };
 

@@ -374,23 +374,28 @@ export function commandName(word) {
 // git options that come before the subcommand and take the next word (https://git-scm.com/docs/git)
 const GIT_GLOBAL_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
 
-/** { sub, args, configs } for a git command, or null. configs: the -c / --config-env values. */
+/**
+ * { sub, args, configs, configEnvs } for a git command, or null. configs: the -c values
+ * (`name=value`); configEnvs: the --config-env values (`name=ENVVAR`, whose value isn't known here).
+ */
 export function gitCommand(argv) {
   if (!argv.length || commandName(argv[0]) !== 'git') return null;
   const configs = [];
+  const configEnvs = [];
   let i = 1;
   while (i < argv.length && argv[i].startsWith('-')) {
     const a = argv[i];
     if (GIT_GLOBAL_ARG.has(a)) {
-      if (a === '-c' || a === '--config-env') configs.push(argv[i + 1] ?? '');
+      if (a === '-c') configs.push(argv[i + 1] ?? '');
+      if (a === '--config-env') configEnvs.push(argv[i + 1] ?? '');
       i += 2;
       continue;
     }
-    if (a.startsWith('--config-env=')) configs.push(a.slice(13));
+    if (a.startsWith('--config-env=')) configEnvs.push(a.slice(13));
     i += 1;
   }
   if (i >= argv.length) return null;
-  return { sub: argv[i], args: argv.slice(i + 1), configs };
+  return { sub: argv[i], args: argv.slice(i + 1), configs, configEnvs };
 }
 
 /**
@@ -475,8 +480,8 @@ const WRAPPERS = {
   busybox: (a) => a.slice(1),
   // runuser -u bob -- cmd (runuser bob -c '...' is a script, below)
   runuser: (a) => (a.slice(1).some((w) => /^-[a-zA-Z]*u/.test(w) || w === '--user' || w.startsWith('--user=')) ? a.slice(skipOptions(a, 1, 'ugGw', ['user', 'group', 'supp-group', 'whitelist-environment'])) : null),
-  // flock [opts] <file> cmd...  (flock <fd> takes no command)
-  flock: (a) => a.slice(skipOptions(a, 1, 'wEc', ['timeout', 'wait', 'conflict-exit-code']) + 1),
+  // flock [opts] <file> cmd...  (flock <fd> takes no command; flock <file> -c '...' is a script, below)
+  flock: (a) => a.slice(flockFile(a) + 1),
   // taskset [-c] <mask> cmd... / chrt [opts] <prio> cmd...; with -p they act on a running pid
   taskset: (a) => (a.slice(1, skipOptions(a, 1)).some((o) => /^-[a-zA-Z]*p|^--pid/.test(o)) ? null : a.slice(skipOptions(a, 1) + 1)),
   chrt: (a) => (a.slice(1, skipOptions(a, 1, 'TPD')).some((o) => /^-[a-zA-Z]*p|^--pid/.test(o)) ? null : a.slice(skipOptions(a, 1, 'TPD', ['sched-runtime', 'sched-period', 'sched-deadline']) + 1)),
@@ -489,33 +494,72 @@ const WRAPPERS = {
   bunx: (a) => a.slice(skipOptions(a, 1, 'p', ['package'])),
 };
 
-// Commands that run a shell script given as one of their arguments (sh -c semantics): the script,
-// or null when this form doesn't run one.
-function optionValue(a, short, long) {
+// The index of flock's lock file: flock's options stop at the first word that isn't one
+// (getopt "+..." in util-linux sys-utils/flock.c, https://github.com/util-linux/util-linux).
+function flockFile(a) {
+  return skipOptions(a, 1, 'wE', ['timeout', 'wait', 'conflict-exit-code']);
+}
+
+// Commands that run a shell script given as one of their arguments (sh -c semantics): the scripts,
+// or null when this form doesn't run one. Every -c is read: su, runuser and script run the last
+// one given (getopt), and reading all of them fails closed.
+function optionValues(a, short, long) {
+  const out = [];
   for (let i = 1; i < a.length; i++) {
     const w = a[i];
     if (w === '--') break;
-    if (w === short || long.includes(w)) return a[i + 1] ?? '';
-    for (const l of long) if (w.startsWith(l + '=')) return w.slice(l.length + 1);
+    if (w === short || long.includes(w)) {
+      out.push(a[i + 1] ?? '');
+      i += 1;
+      continue;
+    }
+    const l = long.find((x) => w.startsWith(x + '='));
+    if (l) {
+      out.push(w.slice(l.length + 1));
+      continue;
+    }
     if (short && /^-[a-zA-Z]+$/.test(w) && w.includes(short[1])) {
       const rest = w.slice(w.indexOf(short[1]) + 1);
-      return rest || (a[i + 1] ?? '');
+      if (rest) out.push(rest);
+      else {
+        out.push(a[i + 1] ?? '');
+        i += 1;
+      }
     }
   }
-  return null;
+  return out.length ? out : null;
 }
+// su - / su -l / runuser -l start a login shell, which changes to the user's home folder
+const loginShell = (a) => a.slice(1).some((w) => w === '-' || w === '--login' || /^-[a-zA-Z]*l[a-zA-Z]*$/.test(w));
 const SCRIPT_RUNNERS = {
-  su: (a) => optionValue(a, '-c', ['--command', '--session-command']),
-  runuser: (a) => optionValue(a, '-c', ['--command', '--session-command']),
-  script: (a) => optionValue(a, '-c', ['--command']),
-  flock: (a) => optionValue(a, '-c', ['--command']),
-  npx: (a) => optionValue(a, '-c', ['--call']),
+  su: (a) => optionValues(a, '-c', ['--command', '--session-command']),
+  runuser: (a) => optionValues(a, '-c', ['--command', '--session-command']),
+  script: (a) => optionValues(a, '-c', ['--command']),
+  // flock [opts] <file> -c '...': -c is only read as the word right after the lock file
+  flock: (a) => {
+    const i = flockFile(a);
+    const w = a[i + 1];
+    if (w === '-c' || w === '--command') return [a[i + 2] ?? ''];
+    if (w && w.startsWith('--command=')) return [w.slice(10)];
+    return null;
+  },
+  npx: (a) => optionValues(a, '-c', ['--call']),
   // watch runs its arguments, joined with spaces, through sh -c (unless -x)
   watch: (a) => {
     const i = skipOptions(a, 1, 'nq', ['interval', 'equexit']);
-    return a.slice(i).join(' ');
+    return [a.slice(i).join(' ')];
   },
 };
+
+// Wrappers that run their command in another folder: env -C, sudo -D, sudo -i (the user's home).
+// opts: the wrapper's own words, before the command it runs.
+function changesFolder(name, opts) {
+  if (name === 'env') return opts.some((w) => /^-[a-zA-Z]*C/.test(w) || /^--chdir(?:=|$)/.test(w));
+  if (name === 'sudo') return opts.some((w) => /^-[a-zA-Z]*[Di]/.test(w) || /^--(?:chdir|login)(?:=|$)/.test(w));
+  return false;
+}
+// Commands that change the shell's folder for the commands after them
+const CHDIR = new Set(['cd', 'pushd', 'popd']);
 
 /** For sh/bash/zsh: { script } for -c '...', { file } for a script path, {} for stdin. */
 function shellInvocation(argv) {
@@ -594,6 +638,18 @@ function resolveInto(cmd, depth, out, state) {
     const e = [...env];
     out.push(Object.assign(argv, { env: e }));
   };
+  // a command run in another folder: relative paths in it and after it can't be read (state.movedAt)
+  const moved = () => {
+    state.movedAt = Math.min(state.movedAt, out.length);
+  };
+  // a command another command runs (find -exec, git bisect run): one level deeper, like sh -c
+  const runs = (argv) => {
+    if (depth >= MAX_DEPTH) {
+      limitHit = true;
+      return;
+    }
+    resolveInto({ argv, heredocs: [] }, depth + 1, out, state);
+  };
   for (let guard = 0; guard < MAX_WRAPPERS; guard++) {
     let k = 0;
     while (k < a.length) {
@@ -610,15 +666,17 @@ function resolveInto(cmd, depth, out, state) {
     }
     const name = commandName(a[0]);
     if (name === 'export' || name === 'declare' || name === 'typeset') state.env.push(...a.slice(1).filter((w) => ASSIGNMENT.test(w)));
-    const script = Object.hasOwn(SCRIPT_RUNNERS, name) ? SCRIPT_RUNNERS[name](a) : null;
-    if (script != null) {
-      nested(script);
+    const scripts = Object.hasOwn(SCRIPT_RUNNERS, name) ? SCRIPT_RUNNERS[name](a) : null;
+    if (scripts != null) {
+      if ((name === 'su' || name === 'runuser') && loginShell(a)) moved();
+      for (const s of scripts) nested(s);
       return;
     }
     const wrap = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
     if (wrap) {
       const rest = wrap(a);
       if (!rest) return;
+      if (changesFolder(name, a.slice(1, a.length - rest.length))) moved();
       for (const w of a.slice(0, Math.max(0, a.length - rest.length))) if (ASSIGNMENT.test(w)) env.push(w);
       a = rest;
       continue;
@@ -640,20 +698,25 @@ function resolveInto(cmd, depth, out, state) {
       nested(a.slice(1).join(' '));
       return;
     }
+    if (CHDIR.has(name)) moved();
     emit(a);
     if (name === 'find') {
-      // find ... -exec rm -rf {} ; runs rm
+      // find ... -exec rm -rf {} ; runs rm (-execdir in each file's folder)
       for (let i = 1; i < a.length; i++) {
         if (!/^-(?:exec|execdir|ok|okdir)$/.test(a[i])) continue;
+        if (/dir$/.test(a[i])) moved();
         let j = i + 1;
         while (j < a.length && a[j] !== ';' && a[j] !== '+') j += 1;
-        resolveInto({ argv: a.slice(i + 1, j), heredocs: [] }, depth + 1, out, state);
+        runs(a.slice(i + 1, j));
         i = j;
       }
     }
-    for (const r of gitRuns(a)) {
+    const gr = gitRuns(a);
+    // submodule foreach runs in each submodule, rebase -x and bisect run at the top of the work tree
+    if (gr.length) moved();
+    for (const r of gr) {
       if (r.script !== undefined) nested(r.script);
-      else resolveInto({ argv: r.argv, heredocs: [] }, depth + 1, out, state);
+      else runs(r.argv);
     }
     return;
   }
@@ -667,17 +730,20 @@ let memo = { src: null, cmds: null };
  * The commands a command line runs, as argv arrays, with wrappers (sudo, env, xargs, nohup, timeout,
  * su -c, watch, VAR=value, ...) removed and `sh -c '...'`, `eval ...`, `find -exec`,
  * `git submodule foreach` and `git rebase -x` looked into. Each argv has `env`: the VAR=value
- * assignments in force for it. The array has `tooComplex` set when the line went past the nesting
- * or wrapper limits, so part of it wasn't read.
+ * assignments in force for it, and `cwdMoved` when it runs after a `cd` (or in a folder a wrapper
+ * chose), so its relative paths can't be read. The array has `tooComplex` set when the line went
+ * past the nesting or wrapper limits, so part of it wasn't read.
  */
 export function commandsIn(src) {
   if (memo.src === src) return memo.cmds;
   const out = [];
-  const state = { env: [] };
+  const state = { env: [], movedAt: Infinity };
   limitHit = false;
   for (const c of lexCommands(src)) resolveInto(c, 0, out, state);
   // assignments made on their own (`export HUSKY=0; git commit`) apply to every command in the line
   if (state.env.length) for (const a of out) a.env = [...a.env, ...state.env];
+  // after a cd (or a wrapper that runs in another folder) the shell's folder isn't known
+  for (let k = state.movedAt; k < out.length; k++) out[k].cwdMoved = true;
   out.tooComplex = limitHit;
   limitHit = false;
   memo = { src, cmds: out };
