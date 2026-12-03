@@ -182,12 +182,13 @@ const PROPOSE_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['index', 'kind', 'check_json', 'reason'],
+        required: ['index', 'kind', 'check_json', 'reason', 'not_checked'],
         properties: {
           index: { type: 'integer' },
           kind: { type: 'string', enum: ['check', 'judge', 'manual'] },
           check_json: { type: ['string', 'null'] },
           reason: { type: 'string' },
+          not_checked: { type: ['string', 'null'] },
         },
       },
     },
@@ -207,6 +208,7 @@ For each numbered rule on stdin, answer with one entry:
   {"type":"max_file_lines","max":500,"paths":["<glob>"]}
   {"type":"commit_message","scope":"subject","require":"<regex>"} or {"type":"commit_message","forbid":"<regex>","flags":"i"}
   Add "level":"warn" for soft rules ("prefer", "try to", "unless asked"). Regexes must not match legitimate code.
+  not_checked: the parts of the rule the check does not cover, in a few words ("adding dependencies to package.json"), or null only when the check covers the whole rule.
 - kind "judge" when a reader of the transcript and diff could decide it but a regex can't (style, explanations, process). reason: the question to ask, phrased as a yes/no question about this session.
 - kind "manual" when nothing in the transcript, diff or commits shows whether it was followed (e.g. PR descriptions, CI settings, how humans review). reason: why.
 Never invent paths or commands that the rule doesn't name or clearly imply.`;
@@ -228,7 +230,8 @@ export async function proposeChecks(rules, { backend, env = process.env, batch =
         try {
           check = typeof p.check_json === 'string' ? JSON.parse(p.check_json) : p.check_json;
           validate(check);
-          out.set(p.index, { kind: 'check', check });
+          const nc = typeof p.not_checked === 'string' && p.not_checked.trim() ? p.not_checked.trim().slice(0, 300) : null;
+          out.set(p.index, { kind: 'check', check, notChecked: nc });
         } catch (err) {
           out.set(p.index, { kind: 'manual', reason: `LLM proposed a check that failed validation (${String(err.message).slice(0, 120)}); add one by hand` });
         }

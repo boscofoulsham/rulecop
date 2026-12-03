@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import { repoRoot, collectDiff, GitError } from './git.js';
 import { loadConfig, configPath, CONFIG_NAME, ConfigError, normalizeConfig } from './config.js';
 import { pickBackend, describeBackend, proposeChecks, judgeRules, buildEvidence, LlmError } from './llm.js';
-import { extractRules, findInstructionFiles, INSTRUCTION_FILES, CMD_HEAD, GIT_OPTS } from './extract.js';
+import { extractRules, findInstructionFiles, notCheckedFor, INSTRUCTION_FILES, CMD_HEAD, GIT_OPTS } from './extract.js';
 import { describeBans } from './bans.js';
 import { loadTranscript, findLatestTranscript } from './transcripts/index.js';
 import { evaluate, summarize, fixable, enforcedByHooks } from './checks.js';
@@ -155,6 +155,11 @@ async function llmProposals(rules, opts) {
     r.id = id;
     r.proposed_by = 'llm';
     r.check = p.kind === 'judge' ? { type: 'judge', question: p.question } : p.check;
+    if (p.kind === 'check') {
+      // what the model says the check misses, and what rulecop's own part analysis finds
+      const parts = [p.notChecked, notCheckedFor(p.check, r.rule)].filter(Boolean);
+      if (parts.length) r.not_checked = parts.join('; ');
+    }
     changed += 1;
   });
   return changed;

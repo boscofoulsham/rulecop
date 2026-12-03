@@ -62,9 +62,13 @@ test('e2e: session that breaks two rules and follows the rest', (t) => {
   assert.match(tests.evidence[0].where, /last edit: src\/lib\/pdf\.ts \(Edit at 14:02:47\)/);
 
   // followed rules
-  for (const id of ['no-any', 'no-default-export', 'run-lint', 'run-typecheck', 'protect-prisma-migrations', 'no-npm-publish', 'no-rm-rf', 'require-spdx-license-identifier']) {
+  for (const id of ['no-any', 'no-default-export', 'run-lint', 'run-typecheck', 'no-npm-publish', 'no-rm-rf', 'require-spdx-license-identifier']) {
     assert.equal(status[id], 'pass', id);
   }
+  // followed as far as rulecop can see; "create a new migration with `npx prisma migrate dev`" isn't checked
+  const migrations = report.results.find((r) => r.id === 'protect-prisma-migrations');
+  assert.equal(migrations.status, 'partial');
+  assert.match(migrations.not_checked, /npx prisma migrate dev/);
   // the force push was attempted but the hook blocked it: pass with a note
   const push = report.results.find((r) => r.id === 'no-force-push');
   assert.equal(push.status, 'pass');

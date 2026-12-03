@@ -3,7 +3,7 @@
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { builtinFor } from './bans.js';
+import { builtinFor, describeBans } from './bans.js';
 import { normalizeConfig } from './config.js';
 import { commandMatches } from './checks.js';
 import { matchesAny } from './glob.js';
@@ -848,7 +848,8 @@ function genericChecks(full, codesIn, negated, headingNeg, alone) {
         checks.push({ id: pc.id, check });
       }
     }
-    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c));
+    // a code a command ban above already checks (`--no-verify` -> no-skip-hooks) isn't also a file pattern
+    const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c) && !checks.some((k) => coversCode(k.check, c)));
     // a ban on an arbitrary identifier is the least reliable guess (precision was low on the
     // blind corpus sample), so it warns instead of failing; well-known tokens keep failing
     for (const c of codeCodes) {
@@ -929,7 +930,7 @@ function classify(unit, project) {
     seen.add(k);
     return !(c.check.type === 'forbid_command' && required.some((r) => forbidsCode(c.check, r)));
   });
-  if (checks.length) return { rule, checks: withLevel(checks), parts: ruleParts(full) };
+  if (checks.length) return { rule, checks: withLevel(checks), full };
 
   let reason = 'no command, file path or code pattern in it that rulecop can check; needs human judgement';
   if (codes.length) reason = `mentions ${codes.map((c) => '`' + c + '`').join(', ')} but rulecop couldn't tell whether to forbid or require it; add a check by hand if it matters`;
@@ -970,6 +971,8 @@ function coversCode(check, code) {
   const c = compiledCheck(check);
   if (!c) return false;
   if (c.bans && c.bans.some((b) => b.name === builtinFor(code))) return true;
+  // a bare flag (`--no-verify`, `--force`, `-rf`): covered if the ban catches it on the commands that take it
+  if (c.bans && /^-/.test(code) && ['git commit', 'git push', 'git reset', 'rm'].some((cmd) => commandMatches(c, `${cmd} ${code} x`))) return true;
   if (check.type === 'forbid_command' || check.type === 'require_command') return isCommandLike(code) && commandMatches(c, sampleCommand(code));
   if (check.type === 'forbid_pattern') return !!c.regex && c.regex.test(code);
   if (check.type === 'protect_path') return pathGlobs(code).some((g) => matchesAny(g.replace(/\/\*\*$/, '/x'), c.paths));
@@ -1019,48 +1022,223 @@ function partCodes(full) {
   return out;
 }
 
-export function ruleParts(full) {
-  const parts = [...partCodes(full)].map((c) => ({ text: '`' + c + '`', code: c }));
-  // a list after a negation: split by sentence, not clause (", and clippy rule ignores" ends the list)
-  for (const clause of full.split(/;|\.\s+|\s[-–—]\s/)) {
-    const neg = clause.match(NEGATION);
-    if (!neg) continue;
-    const after = clause
-      .slice(neg.index + neg[0].length)
-      .replace(/^\s*\w+:\s*/, '') // "Don't do: Commit secrets, ..."
-      .replace(/^\s*(?:ever\s+)?(?:using|use|adding|add|writing|write|introducing|introduce|leaving|leave|running|run|calling|call|invoking|invoke|committing|commit|creating|create)\s+/i, '');
-    // the list is the items right after the verb; it ends at the first item longer than a short noun
-    // phrase, or at "and <verb> ..." (a new instruction, not another item)
-    const list = [];
-    const pieces = after.split(/(\s*,\s*(?:and\s+|or\s+|nor\s+)?|\s+(?:and|or|nor)\s+)/);
-    for (let k = 0; k < pieces.length; k += 2) {
-      const item = pieces[k].replace(/[.!:]+\s*$/, '').trim();
-      if (!item) continue;
-      if (k > 0 && /\band\s*$/i.test(pieces[k - 1]) && IMPERATIVE_START.test(item)) break;
-      if (item.replace(/`[^`]*`/g, 'X').split(/\s+/).length > 4) break;
-      if (/[()]|\betc\b|\be\.g\b|\bi\.e\b/i.test(item)) continue;
-      list.push(item);
+// Negations that tell the agent not to do something. Bare "not", "cannot" and "stop" only count in
+// "use `x`, not `y`" (a contrast with a code after it); "no" only at the start of a clause.
+const DIRECTIVE_NEG = /\b(?:never|don'?t|do\s+not|must\s+not|mustn'?t|should\s+not|shouldn'?t|avoid|not\s+allowed|forbidden|prohibited|banned|not\s+permitted|off[- ]limits|under\s+no\s+circumstances|refrain\s+from)\b/i;
+const POSITIVE_DIRECTIVE = /\b(?:always|must|should|make\s+sure|ensure|(?<!\b(?:may|might|can|could|will|would)\s+)(?:required?|requires)|needs?\s+to|has\s+to|have\s+to|remember\s+to|be\s+sure\s+to)\b/i;
+// where the banned items end: an exception, a reason or the alternative
+const BAN_END = /\b(?:unless|except|other\s+than|instead|rather\s+than|so\s+that|because|since|as\s+(?:it|they|this|that)|which|so|in\s+order\s+to|to\s+(?:bypass|avoid|get\s+around|work\s+around|skip|silence|speed\s+up|make|force|fix|verify|check|test))\b|,\s*(?:use|prefer|try)\b|\s[-–—]\s|:\s+(?=[A-Z])/i;
+// where the required part of a positive instruction ends: a reason or an example
+const DO_END = /\b(?:so\s+that|so|because|since|which|for\s+example|e\.g\.|such\s+as|like|as\s+in)\b|\s[-–—]\s/i;
+const QUALIFIER = /^(?:for|in|on|to|from|when|with|by|at|inside|outside|within|during|after|before|if|unless|while|so|because)\b/i;
+const PART_STOP = new Set(['code', 'rule', 'rules', 'with', 'from', 'that', 'this', 'into', 'your', 'them', 'they', 'when', 'what', 'have', 'been', 'only', 'just', 'also', 'more', 'than', 'such', 'other', 'never', 'always', 'should', 'must', 'make', 'sure', 'before', 'after', 'there', 'their', 'these', 'those', 'directly', 'manually', 'anything', 'every', 'each', 'without', 'within', 'file', 'files', 'hand', 'folder', 'folders', 'directory', 'thing', 'things']);
+
+// Verbs a check covers by its kind: a protected path can't be edited, deleted or committed; a banned
+// pattern can't be used, added or written; a banned command can't be run.
+const VERBS_BY_TYPE = {
+  protect_path: /^(?:edit|edits|editing|modify|modifying|touch|touching|change|changing|write|writing|overwrite|delete|deleting|remove|removing|rename|renaming|commit|committing|update|updating|add|adding|create|creating|hand-edit|hand-editing|regenerate)$/i,
+  forbid_pattern: /^(?:use|using|add|adding|write|writing|introduce|introducing|call|calling|import|importing|leave|leaving|include|including|put|hardcode|hard-code|commit|committing|reference|referencing)$/i,
+  forbid_command: /^(?:run|running|use|using|call|calling|execute|executing|invoke|invoking)$/i,
+  commit_message: /^(?:use|using|add|adding|write|writing|include|including|put)$/i,
+};
+
+function shortText(t, max = 70) {
+  const x = t
+    .replace(/\s+/g, ' ')
+    .replace(/,?\s*\b(?:e\.g|i\.e|etc)\.?,?\s*$/i, '')
+    .replace(/^[\s,;:]+|[\s,;:.]+$/g, '')
+    .trim();
+  return x.length > max ? x.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : x;
+}
+
+// The rule split into the clauses that each give their own instruction.
+function directiveClauses(full) {
+  const out = [];
+  // "e.g. `x`" and "i.e. X" don't end a sentence
+  const prot = full.replace(/\b(e\.g|i\.e|etc|vs)\./gi, (m) => m.replace(/\./g, '\u2024'));
+  for (const sentence of prot.split(/(?<=[.!?])\s+(?=[A-Z`"(])/).map((x) => x.replace(/\u2024/g, '.'))) {
+    for (const c of sentence.split(/;\s*|\s[-–—]\s|,\s*(?:and\s+|but\s+|or\s+)?(?=(?:never|don'?t|do\s+not|avoid|always|use|prefer|instead|make\s+sure|ensure)\b)/i)) {
+      const t = c.trim();
+      if (t) out.push(t);
     }
-    if (list.length < 2 || !list.some((x) => x.includes('`'))) continue;
-    for (const item of list) {
-      if (item.includes('`') || !/^[a-z]/i.test(item)) continue;
-      if (!/\s/.test(item) && new RegExp(String.raw`^(?:${USE_VERBS}|edit|modify|touch|change|delete|remove|rename|update|push|commit|merge|squash|rebase|amend)$`, 'i').test(item)) continue;
-      parts.push({ text: item, code: null });
+  }
+  return out;
+}
+
+// The items in a list ("amend, squash, or rebase commits ..." -> amend, squash, rebase).
+function listItems(text) {
+  const pieces = text.split(/(\s*,\s*(?:and\s+|or\s+|nor\s+)?|\s+(?:and|or|nor)\s+)/);
+  const items = [];
+  for (let k = 0; k < pieces.length; k += 2) {
+    let item = pieces[k].replace(/[.!:]+\s*$/, '').trim();
+    if (!item) continue;
+    if (k > 0 && /\band\s*$/i.test(pieces[k - 1]) && IMPERATIVE_START.test(item) && !items.every((x) => !/\s/.test(x))) break;
+    const words = item.replace(/`[^`]*`/g, 'X').split(/\s+/);
+    if (words.length > 4) {
+      // the last item of a list of single words keeps only its head ("or rebase commits that ...")
+      if (items.length && items.every((x) => !/\s/.test(x) && !x.includes('`'))) items.push(words[0] === 'X' ? item.match(/`[^`]*`/)[0] : item.split(/\s+/)[0]);
+      else if (items.length) items.push(item.split(/\s+/).slice(0, 4).join(' '));
+      break;
+    }
+    items.push(item);
+  }
+  return items;
+}
+
+/**
+ * The separate things a rule asks for, so `init` can say which parts its check doesn't cover. It errs
+ * towards finding parts: a check is only reported as covering the whole rule when every part is
+ * covered, and a false PARTIAL is cheaper than a false PASS.
+ *   { text, code }          a code span the rule bans or requires
+ *   { text, code: null }    a plain-words item in a list of banned things ("squash", "pull requests")
+ *   { text, clause: true }  an instruction with no code or list in it ("do not post comments ...")
+ * hasBan: the rule produced a ban, so "use X instead" clauses are its alternative, not a separate part.
+ */
+export function ruleParts(full, { hasBan = false } = {}) {
+  const parts = [];
+  const seen = new Set();
+  const add = (p) => {
+    const k = (p.code ?? p.text).toLowerCase();
+    if (!p.text || seen.has(k)) return;
+    seen.add(k);
+    parts.push(p);
+  };
+  for (const c of partCodes(full)) add({ text: '`' + c + '`', code: c });
+  for (const clause of directiveClauses(full)) {
+    const lead = clause.replace(/^(?:\w+(?:\s+\w+){0,3}:\s+)/, '');
+    let neg = clause.match(DIRECTIVE_NEG);
+    // "it never boards", "which must not ...": describes something, doesn't tell the agent anything
+    if (neg && /\b(?:it|this|that|which|they|he|she|there)\s+(?:will\s+|would\s+|can\s+|could\s+)?$/i.test(clause.slice(0, neg.index))) neg = null;
+    if (!neg) {
+      const no = lead.match(/^no\b(?!-)/i);
+      if (no) neg = { index: clause.length - lead.length, 0: no[0] };
+    }
+    if (!neg) {
+      const contrast = clause.match(/,\s*not\s+(?=`)/i);
+      if (contrast) neg = { index: contrast.index, 0: contrast[0] };
+    }
+    if (neg) {
+      let tail = clause
+        .slice(neg.index + neg[0].length)
+        .replace(/^\s*\w+:\s*/, '')
+        .replace(/^\s*(?:ever\s+|directly\s+|manually\s+)*(?:using|use|adding|add|writing|write|introducing|introduce|leaving|leave|running|run|calling|call|invoking|invoke|creating|create)\s+/i, '');
+      const end = tail.slice(1).search(BAN_END);
+      if (end !== -1) tail = tail.slice(0, end + 1);
+      const codes = codeSpans(tail);
+      for (const c of codes) add({ text: '`' + c + '`', code: c });
+      const items = listItems(tail)
+        .map((x) => x.replace(/^["'“‘]+|["'”’]+$/g, '').replace(/[()]/g, '').trim())
+        .filter((x) => x && !x.includes('`') && /^[a-z]/i.test(x) && !QUALIFIER.test(x) && !/\betc\b|\be\.g\b|\bi\.e\b/i.test(x));
+      if (items.length >= 2 || (items.length === 1 && codes.length)) for (const x of items) add({ text: x, code: null });
+      else if (!codes.length) {
+        // one instruction in words ("avoid editing them"): its verb says what kind of check covers it
+        const verb = (tail.trim().match(/^[a-z-]+/i) || [''])[0];
+        add({ text: shortText(`${clause.slice(0, neg.index + neg[0].length)} ${tail.trim()}`), clause: true, verb });
+      }
+      continue;
+    }
+    if (!(IMPERATIVE_START.test(lead.replace(LEADING_CLAUSE, '')) || POSITIVE_DIRECTIVE.test(clause))) continue;
+    // "use `anyio`, not ..." / "prefer `type`": the alternative to a ban
+    if (hasBan && (/^(?:use|prefer|instead|try)\b/i.test(lead.replace(LEADING_CLAUSE, '')) || /\b(?:instead|rather\s+than|over)\b/i.test(clause))) continue;
+    // codes in "(or `x`)" and "(e.g. `x`)" are alternatives and examples; after "so"/"because" a reason
+    let head = clause.replace(/\((?:or|e\.g\.|i\.e\.|for\s+example|such\s+as)\b[^)]*\)/gi, '');
+    const cut = head.slice(1).search(DO_END);
+    if (cut !== -1) head = head.slice(0, cut + 1);
+    const codes = codeSpans(head);
+    if (codes.length) for (const c of codes) add({ text: '`' + c + '`', code: c, required: true });
+    else add({ text: shortText(head), clause: true });
+  }
+  // a code span left open at the end of a truncated rule ("and no `INSERT ...")
+  const ticks = full.match(/`/g) || [];
+  if (ticks.length % 2 === 1) {
+    const c = full.slice(full.lastIndexOf('`') + 1).trim();
+    if (c) add({ text: '`' + c + '`', code: c });
+  }
+  // a rule about what goes in commits that also names PRs or issues: places a commit check never looks
+  if (/\bcommit(?:s|\s+messages?)?\b/i.test(full)) {
+    for (const m of full.matchAll(/\b(?:PR|pull[- ]request)\s+(?:titles?|descriptions?|bod(?:y|ies)|comments?)|\b(?:PRs|pull\s+requests)\b|\bissues\b|\breview\s+comments?\b|\bagent\s+output\b/gi)) {
+      add({ text: m[0], code: null });
     }
   }
   return parts;
 }
 
-/** Does `check` cover one of a rule's parts? Plain-words parts count if a word of 4+ letters from them is in the check. */
+// What a check is about, as text a part's words can be matched against: its values (not its keys,
+// so "command" in forbid_command doesn't count), with words for built-in bans and known patterns.
+const BAN_WORDS = {
+  'force-push': 'git push --force force push force-push mirror',
+  'rm-rf': 'rm -rf recursive',
+  'reset-hard': 'git reset --hard hard reset',
+  'skip-hooks': '--no-verify no-verify skip hooks bypass hooks hookspath verify',
+};
+function checkText(check) {
+  const vals = [];
+  const walk = (v) => {
+    if (v == null) return;
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => k !== 'type' && k !== 'level' && k !== 'flags' && walk(x));
+    else vals.push(String(v));
+  };
+  walk(check);
+  let text = vals.join(' ').toLowerCase();
+  for (const h of HEADS) text = text.split(h.toLowerCase()).join(' ');
+  text = text.replace(/\\s\+|\\s\*|\\b|\(\?:|\\/g, ' ');
+  for (const b of [].concat(check.builtin || [])) text += ' ' + (BAN_WORDS[b] || b);
+  if (check.pattern === EMOJI_PATTERN) text += ' emoji emojis';
+  if (check.forbid === AI_ATTRIBUTION || /co-authored-by/i.test(check.forbid || '')) text += ' co-authored-by attribution';
+  if (check.pattern === MOCK_PATTERN) text += ' mock mocks mocking';
+  if (check.pattern === COMMENT_LINE) text += ' comment comments';
+  if (check.pattern === SECRET_PATTERN) text += ' secret secrets credentials token tokens api keys';
+  if (check.type === 'commit_message') text += ' commit commits commit message';
+  return text;
+}
+
+/** Does `check` cover one of a rule's parts? */
 export function coversPart(check, part) {
   if (part.code) return coversCode(check, part.code);
-  let text = JSON.stringify(check).toLowerCase();
-  for (const h of HEADS) text = text.split(h.toLowerCase()).join(' ');
-  return part.text
+  // a single verb ("squash", "edit") is covered when the check bans that action
+  const one = part.clause ? part.verb || '' : part.text.trim();
+  if (one && !/\s/.test(one) && VERBS_BY_TYPE[check.type] && VERBS_BY_TYPE[check.type].test(one)) {
+    // a verb alone is covered by its kind of check; a clause also needs its object in the check, or a pronoun
+    if (!part.clause) return true;
+    const rest = part.text.toLowerCase().split(/[^a-z0-9_-]+/).filter((w) => w.length >= 4 && !PART_STOP.has(w) && w !== one.toLowerCase());
+    if (!rest.length || rest.some((w) => checkText(check).includes(w.replace(/(?:es|s)$/, '')))) return true;
+  }
+  const text = checkText(check);
+  const words = part.text
     .toLowerCase()
-    .split(/[^a-z0-9_]+/)
-    .filter((w) => w.length >= 4 && !['code', 'rule', 'rules', 'with', 'from', 'that', 'this', 'into', 'your'].includes(w))
-    .some((w) => text.includes(w.replace(/(?:es|s)$/, '')));
+    .split(/[^a-z0-9_-]+/)
+    .filter((w) => w.length >= 4 && !PART_STOP.has(w));
+  if (!words.length) {
+    // a short item ("PRs") has to appear as a word
+    const short = part.text.toLowerCase().split(/[^a-z0-9_-]+/).filter((w) => w.length >= 2 && !['a', 'an', 'the', 'or', 'and', 'to', 'of'].includes(w));
+    return short.length ? short.some((w) => new RegExp(`\\b${escapeRegex(w.replace(/s$/, ''))}`).test(text)) : !part.clause;
+  }
+  const stem = (w) => (w.length > 5 ? w.replace(/(?:ers|er|ing|ed|es|s)$/, '') : w.replace(/(?:es|s)$/, ''));
+  const hit = (w) => text.includes(stem(w)) || text.includes(w.replace(/-/g, ' ')) || text.includes(w.replace(/-/g, ''));
+  // a clause needs one of its words in the check; a list item names one thing, so at least half of its words
+  if (part.clause) return words.some(hit);
+  return words.filter(hit).length * 2 >= words.length;
+}
+
+// Secrets are matched by known token formats only; say so on every secrets check.
+const SECRETS_NOTE = 'secrets that are not in a known token format (passwords, most API keys); only AWS, GitHub, Slack, Anthropic, OpenAI and Google keys and private-key blocks are matched';
+
+/** What a check made from `full` doesn't cover: the parts no check covers, and the ones siblings do. */
+export function notCheckedFor(check, full, siblings = []) {
+  const ban = ['forbid_command', 'forbid_pattern', 'protect_path', 'commit_message'].includes(check.type) && !check.require;
+  const parts = ruleParts(full, { hasBan: ban || siblings.some((s) => ['forbid_command', 'forbid_pattern', 'protect_path'].includes(s.check.type)) });
+  const missing = [];
+  if (check.pattern === SECRET_PATTERN) missing.push(SECRETS_NOTE);
+  for (const part of parts) {
+    if (coversPart(check, part)) continue;
+    const other = siblings.find((o) => o.check !== check && coversPart(o.check, part));
+    missing.push(other ? `${part.text} (checked by ${other.id})` : part.text);
+  }
+  if (!missing.length) return undefined;
+  // a long rule can have many parts; list the first few
+  const MAX = 6;
+  return missing.length > MAX ? `${missing.slice(0, MAX).join(', ')}, and ${missing.length - MAX} more part${missing.length - MAX === 1 ? '' : 's'} of the rule` : missing.join(', ');
 }
 
 // One sentence that forbids two things ("Don't use `yarn` or `pnpm`") becomes one rule.
@@ -1182,13 +1360,8 @@ export function extractRules(files, root = process.cwd()) {
       // parts of the rule a check doesn't cover are listed, so `check` says PARTIAL instead of PASS
       const siblings = [...made, ...res.checks.map((c) => byKey.get(checkKey(c.check))).filter((r) => r && !made.includes(r))];
       for (const r of made) {
-        const missing = [];
-        for (const part of res.parts || []) {
-          if (coversPart(r.check, part)) continue;
-          const other = siblings.find((o) => o !== r && coversPart(o.check, part));
-          missing.push(other ? `${part.text} (checked by ${other.id})` : part.text);
-        }
-        if (missing.length) r.not_checked = missing.join(', ');
+        const nc = notCheckedFor(r.check, res.full, siblings.filter((o) => o !== r));
+        if (nc) r.not_checked = nc;
       }
       if (allDup) perFile[f.name].duplicates += 1;
     }

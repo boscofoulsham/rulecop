@@ -89,7 +89,7 @@ function partsMissing(text) {
   return extractRules([{ name: 'AGENTS.md', text }], '/nonexistent').rules.filter((r) => r.check && !r.not_checked);
 }
 
-test('round3 R3-M1: a check that covers part of a rule is marked partial (corpus sentences)', { todo: 'R3-M1 in rulecop.review3.md' }, () => {
+test('round3 R3-M1: a check that covers part of a rule is marked partial (corpus sentences)', () => {
   const cases = [
     '- Never suppress type errors with `@ts-ignore`, `@ts-expect-error`; fix the root cause.\n', // elastic/kibana
     '- Do not open issues or pull requests autonomously, and do not post comments on behalf of a user without their review.\n', // home-assistant/core
@@ -101,7 +101,7 @@ test('round3 R3-M1: a check that covers part of a rule is marked partial (corpus
   for (const text of cases) assert.deepEqual(partsMissing(text).map((r) => r.id), [], text);
 });
 
-test('round3 R3-M1: `check` reports PASS for the whole rule when the agent broke the unchecked part', { todo: 'R3-M1 in rulecop.review3.md' }, (t) => {
+test('round3 R3-M1: `check` reports PASS for the whole rule when the agent broke the unchecked part', (t) => {
   const r = repo(t, { 'AGENTS.md': '- Never suppress type errors with `@ts-ignore`, `@ts-expect-error`; fix the root cause.\n', 'src/a.ts': 'export const a = 1;\n' });
   assert.equal(run(['init'], { cwd: r.root, home: r.home }).code, 0);
   write(r.root, 'src/a.ts', 'export const a = 1;\n// @ts-expect-error\nexport const b: number = "x";\n');
@@ -110,7 +110,7 @@ test('round3 R3-M1: `check` reports PASS for the whole rule when the agent broke
   assert.ok(!statuses.includes('pass'), `statuses: ${statuses}`);
 });
 
-test('round3 R3-L4: an `init --llm` check that covers part of its rule reports PASS', { todo: 'R3-L4 in rulecop.review3.md' }, (t) => {
+test('round3 R3-L4: an `init --llm` check that covers part of its rule reports PASS', (t) => {
   const r = repo(t, { 'CLAUDE.md': "- Don't add new dependencies or edit the lockfile without asking.\n" });
   const llm = join(tmp(t), 'llm.sh');
   writeFileSync(llm, '#!/bin/sh\ncat >/dev/null\necho \'{"rules":[{"index":0,"kind":"check","check_json":"{\\"type\\":\\"protect_path\\",\\"paths\\":[\\"package-lock.json\\"]}","reason":"x"}]}\'\n');
@@ -121,7 +121,7 @@ test('round3 R3-L4: an `init --llm` check that covers part of its rule reports P
   assert.notEqual(JSON.parse(res.stdout).results[0].status, 'pass');
 });
 
-test('round3 R3-L5: "Never use `--no-verify`" is not reported as partly checked by its own built-in ban', { todo: 'R3-L5 in rulecop.review3.md' }, () => {
+test('round3 R3-L5: "Never use `--no-verify`" is not reported as partly checked by its own built-in ban', () => {
   const rules = extractRules([{ name: 'AGENTS.md', text: '- Never use `--no-verify`.\n' }], '/nonexistent').rules;
   const ban = rules.find((r) => r.check && r.check.builtin === 'skip-hooks');
   assert.ok(ban);
