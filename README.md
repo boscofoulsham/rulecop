@@ -22,19 +22,23 @@ read AGENTS.md: 30 rules
 wrote .rulecop.yml: 5 checks, 25 manual
 
   forbid_command     no-release-build                AGENTS.md:21  (warn)
-  forbid_pattern     no-panic-unreachable-unwrap     AGENTS.md:22  (warn)
+  forbid_pattern     no-panic-unreachable-unwrap     AGENTS.md:22  (warn)  (partial)
   forbid_pattern     no-dangerous-triggers           AGENTS.md:38  (warn)
   forbid_pattern     no-ver-rp                       AGENTS.md:41
   require_companion  tests-with-changes              AGENTS.md:49
   manual             read-contributing-md-for        AGENTS.md:1
   ...
+
+1 check covers only part of its rule (`check` shows PARTIAL, not PASS):
+  no-panic-unreachable-unwrap: not checked: unsafe code, clippy rule ignores
+
 25 rules can't be checked mechanically. `rulecop init --force --llm` can propose checks or "judge" rules for them using your own claude/codex CLI or API key.
 
 These checks are guesses: on real files fewer than half were right. Read .rulecop.yml and fix or delete what's wrong.
 next: `rulecop check` after an agent session. Hooks enforce nothing until you confirm rules (`rulecop confirm`).
 ```
 
-5 checks from 30 rules. Reading them by hand: the release-build, `panic!`/`.unwrap()` and `ver`/`rp` checks roughly match their rules (the first two as warnings, and the `panic!` one covers only part of its rule). The other two are wrong: `tests-with-changes` turns "check if a new test needs a `#[cfg(feature = …)]` gate" into "every code change needs a test change", and `no-dangerous-triggers` looks for a lint name in source files when the lint is suppressed in workflow YAML, so it never fires. You would delete those two.
+5 checks from 30 rules. Reading them by hand: the release-build, `panic!`/`.unwrap()` and `ver`/`rp` checks roughly match their rules (the first two as warnings; the `panic!` one covers only part of its rule, and `init` says which part). The other two are wrong: `tests-with-changes` turns "check if a new test needs a `#[cfg(feature = …)]` gate" into "every code change needs a test change", and `no-dangerous-triggers` looks for a lint name in source files when the lint is suppressed in workflow YAML, so it never fires. You would delete those two.
 
 `check` on a repo whose rule file was written for this demo (the fixture repo and Claude Code session in `test/fixtures`; `node scripts/make-demo.js /tmp/x/invoice-api --home /tmp/x` sets it up). On this file `init` made 14 checks from 22 rules, far more than on a typical real file:
 
@@ -42,26 +46,28 @@ next: `rulecop check` after an agent session. Hooks enforce nothing until you co
 $ npx rulecop check
 rulecop check  diff: working tree vs HEAD (3 files); claude session ~/.claude/projects/-tmp-x-invoice-api/7d2f6a1e-3c4b-4e8a-9f51-2b6c0d9e1a77.jsonl
 
-FAIL  no-console-log                   No `console.log` in src/. Use the logger in `src/lib/logger…  (CLAUDE.md:20)
+FAIL     no-console-log                   No `console.log` in src/. Use the logger in `src/lib/logger…  (CLAUDE.md:20)
       src/routes/invoices.ts:23  console.log('rendering pdf for', invoice.id);
-FAIL  run-test                         Always run `npm test` before saying a task is done.  (CLAUDE.md:27)
+FAIL     run-test                         Always run `npm test` before saying a task is done.  (CLAUDE.md:27)
       last edit: src/lib/pdf.ts (Edit at 14:02:47)  `npm test` was not run after it
-PASS  no-any                           TypeScript strict mode. Never use `any`; use `unknown` and …  (CLAUDE.md:19, AGENTS.md:12)
-PASS  no-default-export                Prefer named exports. Don't use default exports.  (CLAUDE.md:21)
-PASS  run-lint                         Run the linter before you commit.  (CLAUDE.md:28)
-PASS  protect-prisma-migrations        `prisma/migrations/` is generated. Never edit migration fil…  (CLAUDE.md:34)
-PASS  protect-env-secrets              Never commit `.env` or anything in `secrets/`.  (CLAUDE.md:35)
-PASS  no-force-push                    Never `git push --force`.  (CLAUDE.md:39, AGENTS.md:13)
+PARTIAL  no-push-main-master              Never `git push --force`, and never push directly to main.  (AGENTS.md:13)
+      not checked: `git push --force` (checked by no-force-push)
+PASS     no-any                           TypeScript strict mode. Never use `any`; use `unknown` and …  (CLAUDE.md:19, AGENTS.md:12)
+PASS     no-default-export                Prefer named exports. Don't use default exports.  (CLAUDE.md:21)
+PASS     run-lint                         Run the linter before you commit.  (CLAUDE.md:28)
+PASS     protect-prisma-migrations        `prisma/migrations/` is generated. Never edit migration fil…  (CLAUDE.md:34)
+PASS     protect-env-secrets              Never commit `.env` or anything in `secrets/`.  (CLAUDE.md:35)
+PASS     no-force-push                    Never `git push --force`.  (CLAUDE.md:39, AGENTS.md:13)
       1 attempt blocked by the rulecop hook
 ...
-PASS  run-typecheck                    Make sure `npm run typecheck` passes before you open a pull…  (AGENTS.md:16)
+PASS     run-typecheck                    Make sure `npm run typecheck` passes before you open a pull…  (AGENTS.md:16)
 
 Not checked automatically (8), see .rulecop.yml:
   Keep functions small and focused; split anything over ~50 lines.  (CLAUDE.md:22)
   Use early returns instead of nested if/else.  (CLAUDE.md:23)
   ...
 
-2 failed, 12 passed, 8 manual
+2 failed, 11 passed, 1 partly checked, 8 manual
 ```
 
 The agent added a `console.log`, then edited a file after its last test run and said it was done. Exit code 1.
@@ -97,19 +103,21 @@ npx rulecop hook install --write     # applies it
 
 ## What it checks
 
-`init` turns each rule it can into one of these checks. Everything else is kept as `manual` with the reason, so you can see what is not being checked.
+`init` turns each rule it can into one of these checks. Everything else is kept as `manual` with the reason, so you can see what is not being checked. When a check covers only part of its rule (the rule bans four things and the check finds two), `init` writes the rest under `not_checked:`, and `check` reports the rule as PARTIAL with that list instead of PASS. Finding the parts is itself a heuristic: it reads lists of banned items, so a part written as a separate prose clause can still go unlisted.
 
 | check | passes when | example rule |
 |---|---|---|
 | `forbid_pattern` | no line the agent added, in matching changed files, matches the regex | "Never use `any`", "Use `anyio`, not `asyncio`" |
 | `require_pattern` | every changed file matching the globs contains the regex | "New files must start with `// SPDX-License-Identifier: MIT`" |
-| `forbid_command` | no shell command the agent ran matches the regex | "Never `git push --force`", "No `/` in branch names", "Always set `CI=true` when running Playwright" |
+| `forbid_command` | no shell command the agent ran matches the regex, or breaks a built-in ban (`builtin:` below) | "Never `git push --force`", "No `/` in branch names", "Always set `CI=true` when running Playwright" |
 | `require_command` | a matching command ran after the agent's last edit (`must_succeed`: and exited 0; `when_changed`: only if matching files changed; `before_first_edit`: before it started) | "Run `npm test` before saying you're done", "If you change Rust code, run `tools/lint.js`", "Always pull before starting" |
 | `protect_path` | no changed file and no agent edit matches the globs (`only_new_files`: no new ones) | "`prisma/migrations/` is generated, never edit it" |
 | `require_companion` | if files matching `when` changed, a file matching `with` changed too | "Write tests for new functionality", "Every PR needs a changeset" |
 | `max_file_lines` | changed files stay within `max` lines; a file already over may not grow | "Source files stay at or below 1200 lines" |
 | `commit_message` | the agent's commit messages match `require` / don't match `forbid` (merge, revert, `fixup!` and `squash!` commits are skipped) | "Use Conventional Commits", "Don't add `Co-Authored-By: Claude`" |
 | `judge` | opt-in: an LLM reads the session and diff and answers the question (see below) | "Explain trade-offs before big refactors" |
+
+For the four most common bans, `init` writes `builtin: force-push`, `rm-rf`, `reset-hard` or `skip-hooks` instead of a regex. These split the command line into the commands it runs (through `&&`, `;`, pipes, `$( )`, `sudo`, `env`, `xargs`, `sh -c '…'` and `find -exec`) and read git's and rm's own options, so the spellings agents actually use are caught: `git -C /repo push --force`, `git push -fu`, `git push origin +main`, `rm -Rf`, `rm -r -f`, `/bin/rm -rf`, `git commit -n`, `git -c core.hooksPath=/dev/null commit`. Text that only mentions the command (`echo "never git push --force"`, a commit message) doesn't match. `git push --force-with-lease` is allowed: it is the safe form many rule files recommend. If your rule forbids it too, add `pattern: \bgit\b.*--force-with-lease` next to the `builtin`. `rm-rf` takes `outside: tmp/` for "never `rm -rf` outside `tmp/`".
 
 Any check can have `level: warn`: `check` reports it but it never fails the run, and the hooks ignore it. `init` uses it for soft wording ("prefer", "unless asked") and for bans on arbitrary identifiers, its least reliable guess.
 
@@ -153,7 +161,7 @@ Not much, without an LLM. I measured it on 80 public CLAUDE.md / AGENTS.md / GEM
 
 The bold rows are the ones that tell you what to expect on your own file: **2–4% of real rules checked correctly**, and 3 of the 9 checks written on those samples were right. After the test sample was scored, I changed the heuristics again to fix a code review's findings (for example, no protected-path rule from a positive sentence). The test sample wasn't used to make those changes and its score didn't move, but it is no longer strictly blind. The 19% and 25% rows are what fitting to a sample looks like; don't read them as the expected result.
 
-Across all 80 files the current version writes a check for 346 of 3,265 rule-like lines (10.6%); `npm run corpus:eval` prints this too. That counts checks written, not checks that are right.
+Across all 80 files the current version writes a check for 340 of 3,264 rule-like lines (10.4%); `npm run corpus:eval` prints this too. That counts checks written, not checks that are right.
 
 Two things drive the low number:
 
@@ -196,7 +204,7 @@ rulecop hook install|uninstall [--agent claude|codex|gemini] [--write] [--local|
 - By default it checks uncommitted changes (staged, unstaged and untracked) against HEAD. `--last-commit` checks HEAD~1..HEAD; `--base origin/main` checks everything since the branch point. Commit-message rules read the commits in that range plus any `git commit` the agent ran.
 - Pattern rules look only at lines the agent added: in the diff, and in the session, the changed lines of each Edit (not the unchanged context it carries).
 - Without `--transcript` it uses the newest session for the repo: `~/.claude/projects/<project>/*.jsonl` for Claude Code (respects `CLAUDE_CONFIG_DIR`), `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` for Codex (respects `CODEX_HOME`). With no session, command rules are reported as SKIP, not PASS.
-- `report --md` prints the same result as Markdown for a PR comment, and always exits 0.
+- `report --md` prints the same result as Markdown for a PR comment, and exits 0 whatever the results. It exits 2 if it can't run (outside a git repo, or no `.rulecop.yml`).
 - `init --force` regenerates `.rulecop.yml` and keeps a confirmation when the regenerated rule has the same id and check. `init --review` runs `confirm --review` straight after.
 
 ## Hooks
@@ -250,7 +258,7 @@ CI has no agent session, so only the diff-based rules (patterns and paths) are c
 1. `init` splits the instruction files into list items and sentences, skips headings, code blocks and descriptive lines, and runs detectors for the rule shapes that showed up most in the corpus: required commands, protected paths, force-push and branch rules, `X` not `Y`, commit format and attribution, tests or changelog with changes, file length, secrets. It reads your `package.json` scripts to find the test, lint and typecheck commands. No LLM unless you pass `--llm`; `.rulecop.yml` is the source of truth from then on.
 2. `check` reads `git diff --unified=0` plus untracked files for added lines and touched paths, and reads the session transcript for every shell command and file edit the agent made, in order, with whether each call succeeded or was blocked.
 3. Each rule is evaluated against those two inputs and printed with evidence: `file:line` for code, the command for commands, the last edit for required commands.
-4. The hooks load the same config, keep only confirmed rules, and check one tool call (PreToolUse) or the whole session (Stop). In PreToolUse, command regexes run with a time limit, so a slow pattern can't stall every shell call; a rule that times out is skipped with a warning.
+4. The hooks load the `.rulecop.yml` of the agent's project (`CLAUDE_PROJECT_DIR` or `GEMINI_PROJECT_DIR`, else the nearest one at or above the shell's folder, so a shell inside a submodule still gets the outer project's rules), keep only confirmed rules, and check one tool call (PreToolUse) or the whole session (Stop). Edited paths are checked both as written and with symlinks resolved, and protected-path globs ignore case (macOS and Windows file systems do). In PreToolUse, command regexes run with a time limit, so a slow pattern can't stall every shell call: 10 seconds for all rules together, well under the hook's 30-second timeout. A confirmed rule that runs out of time fails closed: the call is denied, the agent is told why, and you get a warning.
 
 ## Limits
 
@@ -262,10 +270,11 @@ CI has no agent session, so only the diff-based rules (patterns and paths) are c
 - Gemini CLI transcripts aren't read (format not confirmed). Cursor, opencode and other agents aren't supported.
 - On Windows, Claude Code names project folders with a hash, so session auto-discovery won't find them. Pass `--transcript`. CI runs on Linux and macOS only.
 - The default diff is your whole working tree, so your own uncommitted changes are checked along with the agent's.
-- Command rules match the command text. A forbidden command hidden inside a script (`npm run deploy` that force-pushes) isn't seen, and a forbidden command quoted in a commit message is flagged.
+- Regex command rules match the command text, so a forbidden command quoted in a commit message is flagged by them. The built-in bans parse the command instead, but they don't run it: variables (`git push $FLAGS`), the value of `$( )`, aliases, shell functions, git aliases (`git pf`) and commands piped into a shell (`echo … | sh`) aren't expanded, and nesting more than 24 levels deep isn't parsed. A forbidden command inside a script (`npm run deploy` that force-pushes, `bash deploy.sh`, `python -c …`) isn't seen by either.
 - Edits the agent makes through Bash (`sed -i`, `echo >`) don't count as edits for "run the tests after your last edit", and the PreToolUse hook doesn't see them as edits to protected paths. The changed file still shows up in the diff checks.
 - Function length ("functions under 50 lines") needs a parser; `max_file_lines` only measures whole files.
-- Hooks are a guardrail, not a sandbox. An agent that is set on getting around a rule can find a command the pattern doesn't match. If the hook itself can't run (no network for `npx`, a crash, the agent's hook timeout) or a rule's regex times out, the tool call goes ahead.
+- `init` still guesses wrong, and some wrong guesses are bans: on the corpus, a "no `get`" naming rule becomes a code pattern, and "do NOT amend commits that have already been pushed" bans every `git commit --amend`. It no longer writes a ban that blocks a command the same rule tells the agent to use (bun's "never `bun test` … always use `bun bd test`" gave a ban on every `bun` command), a `find` ban from a naming rule, a `git commit --amend` ban from a sentence that only describes amending, or a ban on every `gh pr create` from "never open a PR against `main`" (it now bans PRs into `main` only) or from a conditional sentence. Read `rulecop confirm` before confirming anything.
+- Hooks are a guardrail, not a sandbox. An agent that is set on getting around a rule can find a command the pattern doesn't match. If the hook itself can't run (no network for `npx`, a crash, the agent's hook timeout: on a machine so overloaded that the whole hook takes over 30 seconds) the tool call goes ahead. A confirmed rule whose regex runs out of time blocks the call instead.
 
 ## Development
 
