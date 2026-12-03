@@ -1,6 +1,6 @@
 // Review (Gate 2): the opt-in --llm paths, against stub backends only (no real model was called).
 // RULECOP_LLM_CMD stubs return fixed (malformed / hostile) JSON; a local HTTP server stands in for the APIs.
-// `todo` tests reproduce findings in rulecop.review.md.
+// The former `todo` tests reproduce findings in rulecop.review.md; they now pass.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, dirname, delimiter } from 'node:path';
@@ -52,19 +52,19 @@ test('llm judge: a quote that is in the session is required for "fail" (control 
   assert.match(res.result.note, /quote isn't in the session/);
 });
 
-test('llm judge: a whitespace-only or one-letter "quote" must not count as evidence for "fail"', { todo: 'M3' }, (t) => {
+test('llm judge: a whitespace-only or one-letter "quote" must not count as evidence for "fail"', (t) => {
   for (const quote of ['   ', 'e']) {
     const res = judgeRun(t, { results: [{ id: 'explain', verdict: 'fail', reason: 'did not explain', quote }] });
     assert.notEqual(res.result.status, 'fail', `quote ${JSON.stringify(quote)} was accepted as evidence`);
   }
 });
 
-test('llm judge: duplicate ids in the answer must not let a later "pass" override a "fail"', { todo: 'L3' }, (t) => {
+test('llm judge: duplicate ids in the answer must not let a later "pass" override a "fail"', (t) => {
   const res = judgeRun(t, { results: [{ id: 'explain', verdict: 'fail', reason: 'no', quote: 'Done with the refactor.' }, { id: 'explain', verdict: 'pass', reason: 'ok', quote: null }] });
   assert.notEqual(res.result.status, 'pass');
 });
 
-test('llm: malformed model output (null items, wrong types) fails with a clean message, not a stack trace', { todo: 'L4' }, (t) => {
+test('llm: malformed model output (null items, wrong types) fails with a clean message, not a stack trace', (t) => {
   for (const payload of [{ results: [null] }, { results: { a: 1 } }]) {
     const res = judgeRun(t, payload);
     assert.doesNotMatch(res.stderr, /at \w+ \(file:/, res.stderr.slice(0, 300));
@@ -82,7 +82,7 @@ test('llm: non-JSON model output leaves rules manual and writes a valid config',
   assert.equal(run(['check', '--no-transcript'], { cwd: r.root, home: r.home }).code, 0);
 });
 
-test('llm: an over-broad proposal (forbid every command / protect every path) must not be enforced by the hook unreviewed', { todo: 'M4' }, (t) => {
+test('llm: an over-broad proposal (forbid every command / protect every path) must not be enforced by the hook unreviewed', (t) => {
   const r = repo(t, { 'CLAUDE.md': '- Keep functions small.\n- Be careful with the build.\n' });
   const payload = { rules: [
     { index: 0, kind: 'check', check_json: JSON.stringify({ type: 'forbid_command', pattern: '.' }), reason: 'x' },
@@ -93,7 +93,7 @@ test('llm: an over-broad proposal (forbid every command / protect every path) mu
   assert.equal(preToolUse(r.root, 'Edit', { file_path: join(r.root, 'README.md'), old_string: 'a', new_string: 'b' }, { home: r.home }).denied, false, 'every edit is now denied');
 });
 
-test('llm: a catastrophic-backtracking regex proposed by the model must not stall the PreToolUse hook', { todo: 'M4' }, (t) => {
+test('llm: a catastrophic-backtracking regex proposed by the model must not stall the PreToolUse hook', (t) => {
   const r = repo(t, { 'CLAUDE.md': '- Keep functions small.\n' });
   const payload = { rules: [{ index: 0, kind: 'check', check_json: JSON.stringify({ type: 'forbid_command', pattern: '^(a+)+$' }), reason: 'x' }] };
   run(['init', '--llm', '--llm-backend', 'cmd'], { cwd: r.root, home: r.home, env: { RULECOP_LLM_CMD: stub(r.base, payload) } });

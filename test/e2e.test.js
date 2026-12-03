@@ -168,7 +168,13 @@ test('e2e: PreToolUse hook denies forbidden commands and protected paths, allows
   // payload shape from https://code.claude.com/docs/en/hooks (PreToolUse input)
   const payload = (tool_name, tool_input) =>
     JSON.stringify({ session_id: 'abc123', transcript_path: s.claudeTranscript, cwd: s.repo, permission_mode: 'default', hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: 'toolu_01ABC' });
+  // init's checks are guesses: until a person confirms them, the hook enforces nothing
   let r = run(['hook', 'pre-tool-use', '--agent', 'claude'], { cwd: s.repo, env, input: payload('Bash', { command: 'git push origin feat --force', description: 'push' }) });
+  assert.deepEqual(JSON.parse(r.stdout), {}, 'unconfirmed rules are not enforced');
+  const c = run(['confirm', '--all'], { cwd: s.repo, env });
+  assert.equal(c.code, 0, c.stderr);
+  assert.match(c.stdout, /confirmed \d+ rules/);
+  r = run(['hook', 'pre-tool-use', '--agent', 'claude'], { cwd: s.repo, env, input: payload('Bash', { command: 'git push origin feat --force', description: 'push' }) });
   assert.equal(r.code, 0);
   let out = JSON.parse(r.stdout);
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
@@ -196,6 +202,9 @@ test('e2e: Stop hook sends the agent back once, then only warns', (t) => {
   const stop = (active) =>
     JSON.stringify({ session_id: 'abc123', transcript_path: s.claudeTranscript, cwd: s.repo, permission_mode: 'default', hook_event_name: 'Stop', stop_hook_active: active, last_assistant_message: 'Done.' });
   let r = run(['hook', 'stop', '--agent', 'claude'], { cwd: s.repo, env, input: stop(false) });
+  assert.deepEqual(JSON.parse(r.stdout), {}, 'nothing confirmed yet: the Stop hook stays out of the way');
+  run(['confirm', 'no-console-log', 'run-test'], { cwd: s.repo, env });
+  r = run(['hook', 'stop', '--agent', 'claude'], { cwd: s.repo, env, input: stop(false) });
   assert.equal(r.code, 0, r.stderr);
   let out = JSON.parse(r.stdout);
   assert.equal(out.decision, 'block');
@@ -233,9 +242,13 @@ test('e2e: hook install is a dry run until --write, backs up, merges, and is ide
 
   r = run(['hook', 'install', '--write', '--command', 'rulecop'], { cwd: s.repo, env });
   assert.equal(r.code, 0, r.stderr);
-  const backups = readdirSync(dirname(settingsPath)).filter((n) => n.includes('rulecop-backup'));
+  // the backup goes outside the repo (settings files can hold tokens; a backup in the repo gets committed)
+  assert.deepEqual(readdirSync(dirname(settingsPath)), ['settings.json']);
+  const backupDir = join(s.home, '.rulecop', 'backups');
+  const backups = readdirSync(backupDir);
   assert.equal(backups.length, 1);
-  assert.equal(readFileSync(join(dirname(settingsPath), backups[0]), 'utf8'), original);
+  assert.equal(readFileSync(join(backupDir, backups[0]), 'utf8'), original);
+  assert.match(r.stdout, /hooks will allow everything until you run `rulecop init` and `rulecop confirm`/);
   const after = JSON.parse(readFileSync(settingsPath, 'utf8'));
   assert.deepEqual(after.permissions, JSON.parse(original).permissions, 'other settings kept');
   assert.equal(after.hooks.PostToolUse.length, 1, 'existing hooks kept');

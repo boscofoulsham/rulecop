@@ -55,7 +55,7 @@ test('llm: init --llm turns manual rules into reviewed proposals via claude -p',
   assert.equal(calls.length, 1);
   const a = calls[0].args;
   assert.equal(a[0], '-p');
-  for (const flag of ['--output-format', '--json-schema', '--tools', '--no-session-persistence']) assert.ok(a.includes(flag), flag);
+  for (const flag of ['--output-format', '--json-schema', '--tools', '--strict-mcp-config', '--no-session-persistence']) assert.ok(a.includes(flag), flag);
   assert.equal(a[a.indexOf('--tools') + 1], '', 'no tools for the nested session');
   assert.equal(calls[0].disable, '1', 'rulecop hooks are off inside the nested session');
   assert.notEqual(calls[0].cwd, s.repo, 'nested session runs outside the repo');

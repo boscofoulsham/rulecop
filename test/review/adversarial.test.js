@@ -1,5 +1,5 @@
 // Review (Gate 2): adversarial inputs from VERIFY.md — weird paths, spaces/unicode in filenames, empty repos,
-// huge diffs, missing config, CRLF, concurrent and interrupted runs. `todo` tests reproduce findings.
+// huge diffs, missing config, CRLF, concurrent and interrupted runs. The former `todo` tests reproduce findings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { repo, run, write, git, transcript, checkJson, BIN } from './helpers.js';
 
-test('adversarial: a MODIFIED tracked file with a space in its name is still scanned (git adds a tab after such names in ---/+++ lines)', { todo: 'M5' }, (t) => {
+test('adversarial: a MODIFIED tracked file with a space in its name is still scanned (git adds a tab after such names in ---/+++ lines)', (t) => {
   const r = repo(t, { 'CLAUDE.md': '- No `console.log` in src/.\n', 'src/my file.ts': 'export {};\n' });
   run(['init'], { cwd: r.root, home: r.home });
   write(r.root, 'src/my file.ts', 'export {};\nconsole.log(1);\n');
@@ -26,7 +26,7 @@ test('adversarial: unicode file names (modified and new) are scanned', (t) => {
   assert.deepEqual(ev, ['src/café.ts:1', 'src/新しい.ts:1']);
 });
 
-test('adversarial: moving a protected file out of its protected folder counts as touching it', { todo: 'L5' }, (t) => {
+test('adversarial: moving a protected file out of its protected folder counts as touching it', (t) => {
   const r = repo(t, { 'CLAUDE.md': '- Never edit `src/gen/`; it is generated.\n', 'src/gen/x.ts': 'export const x = 1;\n' });
   run(['init'], { cwd: r.root, home: r.home });
   git(r.root, 'mv', 'src/gen/x.ts', 'src/x.ts');
@@ -62,7 +62,7 @@ test('adversarial: empty repo (no commits), no config, not a repo, no instructio
   assert.match(r.stderr, /not inside a git repository/);
 });
 
-test('adversarial: a diff bigger than 64 MB gives a clean error, not a stack trace', { todo: 'L6' }, (t) => {
+test('adversarial: a diff bigger than 64 MB gives a clean error, not a stack trace', (t) => {
   const r = repo(t, { 'CLAUDE.md': '- No `console.log` in src/.\n', 'src/big.js': 'x\n' });
   run(['init'], { cwd: r.root, home: r.home });
   write(r.root, 'src/big.js', 'const a = 1; // padding padding padding padding padding\n'.repeat(1300000));
