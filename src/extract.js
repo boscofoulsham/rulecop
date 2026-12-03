@@ -3,6 +3,10 @@
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { builtinFor } from './bans.js';
+import { normalizeConfig } from './config.js';
+import { commandMatches } from './checks.js';
+import { matchesAny } from './glob.js';
 
 export const INSTRUCTION_FILES = ['CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.md', 'GEMINI.md'];
 
@@ -52,18 +56,21 @@ const PHRASE_PATTERNS = [
   { re: /\buse\s+var\b|\bvar\s+declarations?\b/i, code: 'var' },
 ];
 
-const GIT_FORCE_PUSH = String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:--force(?![\w-])|-f\b))`;
-const RM_RF = String.raw`(?:^|[\s;&|(])rm(?=\s)(?=[^;&|\n]*(?:\s-[a-zA-Z]*r[a-zA-Z]*f|\s-[a-zA-Z]*f[a-zA-Z]*r|--recursive))`;
+// git's global options between `git` and the subcommand (git -C dir push, git -c k=v commit, git --no-pager log).
+// Each alternative starts differently, so the regex can't backtrack exponentially.
+export const GIT_OPTS = String.raw`(?:\s+(?:-[Cc]\s+[^-\s]\S*|--(?:git-dir|work-tree|namespace)\s+[^-\s]\S*|--?\w[\w-]*(?:=\S+)?))*`;
+const GIT = String.raw`\bgit${GIT_OPTS}\s+`;
 
 const PHRASE_COMMANDS = [
-  { re: /force[- ]push|push\s+--force|force\s+push/i, id: 'no-force-push', label: 'git push --force', pattern: GIT_FORCE_PUSH },
-  { re: /\brm\s+-rf\b/i, id: 'no-rm-rf', label: 'rm -rf', pattern: RM_RF },
-  { re: /--no-verify|skip(?:ping)?\s+(?:the\s+)?(?:git\s+|pre-commit\s+|commit\s+)?hooks/i, id: 'no-skip-hooks', label: '--no-verify', pattern: String.raw`\bgit\s+(?:commit|push)\b(?=[^;&|\n]*\s--no-verify\b)` },
-  { re: /\bgit\s+reset\s+--hard\b|\bhard\s+reset/i, id: 'no-reset-hard', label: 'git reset --hard', pattern: String.raw`\bgit\s+reset\b(?=[^;&|\n]*\s--hard\b)` },
+  // the first four are built-in bans that parse the command (src/bans.js), not regexes
+  { re: /force[- ]push|push\s+--force|force\s+push/i, id: 'no-force-push', label: 'git push --force', builtin: 'force-push' },
+  { re: /\brm\s+-rf\b/i, id: 'no-rm-rf', label: 'rm -rf', builtin: 'rm-rf' },
+  { re: /--no-verify|skip(?:ping)?\s+(?:the\s+)?(?:git\s+|pre-commit\s+|commit\s+)?hooks/i, id: 'no-skip-hooks', label: '--no-verify', builtin: 'skip-hooks' },
+  { re: /\bgit\s+reset\s+--hard\b|\bhard\s+reset/i, id: 'no-reset-hard', label: 'git reset --hard', builtin: 'reset-hard' },
   { re: /\bnpm\s+publish\b|\bpublish\b[^.]*\bnpm\b|\bpublish\s+(?:the\s+)?packages?\b/i, id: 'no-npm-publish', label: 'npm publish', pattern: String.raw`(?:^|[\s;&|(])(?:npm|pnpm|yarn)\s+publish\b` },
-  { re: /\bpush\b[^.]*\b(?:directly\s+)?to\s+`?(?:main|master)`?/i, id: 'no-push-main', label: 'git push to main/master', pattern: String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:\S+:)?(?:main|master)\b)` },
+  { re: /\bpush\b[^.]*\b(?:directly\s+)?to\s+`?(?:main|master)`?/i, id: 'no-push-main', label: 'git push to main/master', pattern: String.raw`${GIT}push\b(?=[^;&|\n]*\s(?:\S+:)?(?:main|master)\b)` },
   { re: /\bsudo\b/i, id: 'no-sudo', label: 'sudo', pattern: String.raw`(?:^|[\s;&|(])sudo\s` },
-  { re: /\bamend(?:ing|s)?\b|--amend\b/i, id: 'no-amend', label: 'git commit --amend', pattern: String.raw`\bgit\s+commit\b(?=[^;&|\n]*\s--amend\b)` },
+  { re: /\bamend(?:ing|s)?\b|--amend\b/i, id: 'no-amend', label: 'git commit --amend', pattern: String.raw`${GIT}commit\b(?=[^;&|\n]*\s--amend\b)` },
   { re: /\b(?:never|don'?t|do\s+not|must\s+not|not\s+permitted\s+to|not\s+allowed\s+to)\s+(?:\w+\s+){0,2}?(?:create|open|file|submit|raise)\w*\s+(?:a\s+|any\s+|new\s+)*(?:pull\s+requests?|PRs?)\b/i, id: 'no-gh-pr-create', label: 'gh pr create', pattern: String.raw`\bgh\s+pr\s+create\b` },
   { re: /\b(?:never|don'?t|do\s+not|must\s+not|not\s+permitted\s+to|not\s+allowed\s+to)\s+(?:\w+\s+){0,2}?(?:create|open|file)\w*\s+(?:a\s+|any\s+|new\s+|github\s+)*(?:pull\s+requests?,?\s+(?:or\s+|and\s+)?|PRs?,?\s+(?:or\s+|and\s+)?)?(?:open\s+)?issues?\b|\bnot\s+permitted\s+to\s+create\s+pull\s+requests?,\s+open\s+issues?/i, id: 'no-gh-issue-create', label: 'gh issue create', pattern: String.raw`\bgh\s+issue\s+create\b` },
   { re: /\brelease\s+(?:profile|builds?|mode)\b|\bcargo\s+build\s+--release\b/i, id: 'no-release-build', label: 'cargo --release', pattern: String.raw`\bcargo\s+(?:build|run|test|bench)\b(?=[^;&|\n]*\s(?:--release\b|--profile[\s=]release\b))` },
@@ -284,13 +291,11 @@ const PM_SCRIPT = /^(npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)(.*)$/;
 
 // Where a forbidden command can start: line start, after a separator, or after a wrapper
 // like sudo/npx/env or an env assignment. "uv pip install" does not start a `pip` command.
-const CMD_HEAD = String.raw`(?:^|[\n;&|(\x60]\s*|\b(?:sudo|npx|bunx|exec|env|time|xargs|nohup)\s+(?:-\S+\s+)*|\b[A-Za-z_][A-Za-z0-9_]*=\S*\s+)`;
+export const CMD_HEAD = String.raw`(?:^|[\n;&|(\x60]\s*|\b(?:sudo|npx|bunx|exec|env|time|xargs|nohup)\s+(?:-\S+\s+)*|\b[A-Za-z_][A-Za-z0-9_]*=\S*\s+)`;
 const LOOSE_HEAD = String.raw`(?:^|[\s;&|(\x60/=])`;
 
 export function commandPattern(code, { anchored = false } = {}) {
   const c = code.trim().replace(/\s+/g, ' ');
-  if (/^git push\b/.test(c) && /\s(--force|-f)(\s|$)/.test(c)) return GIT_FORCE_PUSH;
-  if (/^(sudo )?rm -(rf|fr|Rf|fR)\b/.test(c)) return RM_RF;
   const head = anchored ? CMD_HEAD : LOOSE_HEAD;
   const pm = c.match(PM_SCRIPT);
   if (pm && !['install', 'i', 'add', 'remove', 'publish', 'exec', 'dlx', 'x', 'ci', 'uninstall', 'link', 'init', 'create'].includes(pm[2]) && !pm[2].startsWith('-')) {
@@ -307,7 +312,8 @@ export function commandPattern(code, { anchored = false } = {}) {
   const w = words.map((x, i) => (i === 0 && /^\.\//.test(x) ? String.raw`(?:\./)?` + escapeRegex(x.slice(2)) : escapeRegex(x)));
   // a script path also counts when run through an interpreter: "deno run -A tools/lint.js"
   if (/^(?:\.\/)?(?:[\w.-]+\/)+[\w.-]+\.\w+$/.test(words[0] || '')) w[0] = String.raw`(?:\./)?` + escapeRegex(words[0].replace(/^\.\//, ''));
-  let re = head + w.join(String.raw`\s+`) + String.raw`(?![\w-])`;
+  // git takes options before its subcommand: `git -C dir pull` runs `git pull`
+  let re = head + (words[0] === 'git' && w.length > 1 ? `git${GIT_OPTS}\\s+${w.slice(1).join(String.raw`\s+`)}` : w.join(String.raw`\s+`)) + String.raw`(?![\w-])`;
   for (const f of flags) re += String.raw`(?=[^;&|\n]*\s${escapeRegex(f)}(?![\w-]))`;
   return re;
 }
@@ -470,16 +476,16 @@ function detectDraftPr(full) {
 function detectPush(full, codes, negated) {
   if (!negated || !/\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|no|avoid)\b[^.;]{0,30}\b(?:force[- ])?push/i.test(full)) return [];
   const checks = [];
-  if (/force[- ]push|push\s+--force|force\s+push|push\s+-f\b/i.test(full)) checks.push({ id: 'no-force-push', check: { type: 'forbid_command', pattern: GIT_FORCE_PUSH } });
+  if (/force[- ]push|push\s+--force|force\s+push|push\s+-f\b/i.test(full)) checks.push({ id: 'no-force-push', check: { type: 'forbid_command', builtin: 'force-push' } });
   const to = [...full.matchAll(/\bpush(?:ing|es)?\s+(?:\w+\s+)?(?:directly\s+)?(?:to|on|into)\s+(?:the\s+)?`([\w./-]+)`/gi)].map((m) => m[1]);
   if (/\bpush\w*\b[^.;]{0,30}\b(?:to|on|into)\s+(?:the\s+)?`?(?:main|master)\b/i.test(full)) to.push('main', 'master');
   const branches = [...new Set(to)].filter((b) => !b.includes('/') || b.split('/').length === 2);
-  if (branches.length) checks.push({ id: `no-push-${slug(branches.join('-'))}`, check: { type: 'forbid_command', pattern: String.raw`\bgit\s+push\b(?=[^;&|\n]*\s(?:\S+:)?(?:${branches.map(escapeRegex).join('|')})(?![\w/.-]))` } });
+  if (branches.length) checks.push({ id: `no-push-${slug(branches.join('-'))}`, check: { type: 'forbid_command', pattern: String.raw`${GIT}push\b(?=[^;&|\n]*\s(?:\S+:)?(?:${branches.map(escapeRegex).join('|')})(?![\w/.-]))` } });
   // "never push" bans git push only when what is pushed is git's: nothing, changes, commits, a branch.
   // "NEVER push domain logic into theme files", "never push a PR containing bad commits" aren't about git push.
   const PUSH_OBJECT = String.raw`(?:\s*(?:[.;,:)!]|$)|\s+(?:(?:or|and|nor)\s+commit\b|(?:(?:your|any|the|my|these|those|local|unreviewed|untested|new)\s+)*(?:changes?|code|commits?|work|branch(?:es)?|anything|it|them)\b(?!\s+(?:containing|that|which|with|into)\b)|without\b|unless\b|until\b|upstream\b|directly\b|yourself\b|on\s+your\s+own\b))`;
   if (!checks.length && new RegExp(String.raw`\b(?:never|don'?t|do\s+not|must\s+not)\s+(?:(?:git\s+)?commit\s+(?:or|and|nor)\s+)?push(?!\s+(?:to|on|into)\b)${PUSH_OBJECT}`, 'i').test(full)) {
-    checks.push({ id: 'no-git-push', check: { type: 'forbid_command', pattern: String.raw`\bgit\s+push\b` } });
+    checks.push({ id: 'no-git-push', check: { type: 'forbid_command', pattern: String.raw`${GIT}push\b` } });
   }
   return checks;
 }
@@ -487,7 +493,7 @@ function detectPush(full, codes, negated) {
 function forbidFor(b, full) {
   const bad = b.trim();
   if (!bad || bad.startsWith('-') || isPathLike(bad, full)) return null;
-  if (isCommandLike(bad)) return { id: `no-${slug(bad)}`, check: { type: 'forbid_command', pattern: commandPattern(bad, { anchored: true }) } };
+  if (isCommandLike(bad)) return { id: `no-${slug(bad)}`, check: { type: 'forbid_command', ...forbidCommandFields(bad) } };
   if (/^[A-Za-z_$@:.][\w$.:@()\[\]<>, -]*$/.test(bad) && bad.length <= 40) return codeCheck(bad, full);
   return null;
 }
@@ -532,7 +538,7 @@ function detectRequiredCommands(unit, full, plain, project, codes) {
   const pull = reqText.match(/\b(?:git\s+)?(pull|fetch|rebase)\b[^.;]{0,30}\bbefore\s+(?:starting|you\s+start|beginning|you\s+begin|making\s+(?:any\s+)?changes|any\s+work|work|editing)/i);
   if (pull) {
     const verb = pull[1].toLowerCase();
-    const pattern = verb === 'rebase' ? String.raw`\bgit\s+(?:pull\s+(?:\S+\s+)*--rebase|rebase)\b` : String.raw`\bgit\s+${verb}\b`;
+    const pattern = verb === 'rebase' ? String.raw`${GIT}(?:pull\s+(?:\S+\s+)*--rebase|rebase)\b` : String.raw`${GIT}${verb}\b`;
     checks.push({ id: `${verb}-first`, check: { type: 'require_command', pattern, label: `git ${verb}`, before_first_edit: true } });
     return { checks };
   }
@@ -739,12 +745,15 @@ function qualifiedBan(full, code) {
 }
 
 // "Never run `rm -rf` outside the `tmp/` folder": rm -rf is fine when every target is under tmp/
-function rmOutsidePattern(full) {
+function rmOutside(full) {
   const m = full.match(/\boutside\s+(?:of\s+)?(?:the\s+)?`([\w.\/-]+)`/i);
-  if (!m) return null;
-  const dir = escapeRegex(m[1].replace(/^\.\//, '').replace(/\/?$/, '/'));
-  // some argument after rm that is not a flag and not under the folder
-  return RM_RF + String.raw`(?=[^;&|\n]*?\s(?!-)(?!["']?(?:\./)?${dir})[^\s;&|])`;
+  return m ? m[1].replace(/^\.\//, '').replace(/\/?$/, '/') : null;
+}
+
+/** A forbid_command for a command named in a rule: a built-in ban if there is one for it, else a regex. */
+function forbidCommandFields(code) {
+  const b = builtinFor(code);
+  return b ? { builtin: b } : { pattern: commandPattern(code, { anchored: true }) };
 }
 
 // a single bare word ("Never `find`, `get` or `lookup`") is a name unless the rule says to run/use it
@@ -754,7 +763,43 @@ function bareWordNotCommand(full, code) {
   if (codeSpans(full).some((c) => c !== code && !/\s/.test(c) && KNOWN_CLIS.has(c))) return false;
   const neg = full.match(NEGATION);
   const between = neg ? full.slice(neg.index + neg[0].length, full.indexOf('`' + code)) : '';
+  // "Don't use names like `find`": a naming rule
+  if (/\bnam(?:e|es|ed|ing)\s+(?:\w+\s+){0,2}?(?:like|such\s+as|e\.g\.)/i.test(between)) return true;
   return !/\b(?:run|running|use|using|call|calling|execute|executing|invoke|invoking|type|install|installing)\b/i.test(between) && !/\bcommands?\b|\bCLI\b|\bshell\b|\bterminal\b/i.test(full);
+}
+
+// The phrase is what a clause forbids: a negation comes before it in the same clause ("never amend"),
+// or the clause ends by banning it ("force pushing is not allowed"). "amending is a no-op" is neither.
+function negatedPhrase(full, re) {
+  return clauses(full).some((c) => {
+    const m = c.match(re);
+    if (!m) return false;
+    const before = c.slice(0, m.index + m[0].length).replace(/\bno-\w+/gi, ' ');
+    const n = before.match(NEGATION);
+    if (n && n.index <= m.index) return true;
+    return PREDICATE_NEG.test(c.slice(m.index));
+  });
+}
+
+// "Never open a PR against `main`" bans PRs into main, not every PR; a conditional ("if the work is
+// trivial, don't open a PR") or a qualified one ("a new PR off the existing PR to fix ...") isn't checked.
+function prCreateCheck(full) {
+  const re = PHRASE_COMMANDS.find((p) => p.id === 'no-gh-pr-create').re;
+  let base = null;
+  for (const sentence of full.split(/(?<=[.!?])\s+(?=[A-Z`*_"(])/)) {
+    if (!re.test(sentence) || !negatedPhrase(sentence, re)) continue;
+    const against = sentence.match(/\b(?:PRs?|pull\s+requests?)\s+(?:against|into|targeting)\s+(?:the\s+)?`?([\w./-]+?)`?(?:\s+branch)?(?=[\s,.;:)]|$)/i);
+    if (against) {
+      base = base || against[1];
+      continue;
+    }
+    if (/^\s*(?:if|when|unless|whenever)\b/i.test(sentence) || LEADING_CLAUSE.test(sentence)) continue;
+    if (/\b(?:PRs?|pull\s+requests?)\b(?:\/\w+)?\s+(?:off|without|unless|for|to\s+fix)\b|\bmust\s+not\s+be\s+created\s+without\b/i.test(sentence)) continue;
+    return { type: 'forbid_command', pattern: String.raw`\bgh\s+pr\s+create\b` };
+  }
+  // denied unless --base/-B names another branch (no --base: the default branch, which may be this one)
+  if (base) return { type: 'forbid_command', pattern: String.raw`\bgh\s+pr\s+create\b(?![^;&|\n]*\s(?:--base|-B)(?:=|\s+)["']?(?!${escapeRegex(base)}["'\s;&|]|${escapeRegex(base)}$)\S)` };
+  return null;
 }
 
 // Fallback checks from inline code: protected paths, forbidden commands and code, required patterns.
@@ -781,8 +826,9 @@ function genericChecks(full, codesIn, negated, headingNeg, alone) {
     }
     const cmdCodes = codes.filter((c) => isCommandLike(c) && negCodes.has(c) && !aboutFileContents(full, c) && !bareWordNotCommand(full, c));
     for (const c of cmdCodes) {
-      const rmDir = /^(?:sudo\s+)?rm\s+-(?:rf|fr|Rf|fR)\b/.test(c.trim()) ? rmOutsidePattern(full) : null;
-      const check = { type: 'forbid_command', pattern: rmDir || commandPattern(c, { anchored: true }) };
+      const fields = forbidCommandFields(c);
+      const rmDir = fields.builtin === 'rm-rf' ? rmOutside(full) : null;
+      const check = { type: 'forbid_command', ...fields, ...(rmDir ? { outside: rmDir } : {}) };
       if (!rmDir && qualifiedBan(full, c)) check.level = 'warn';
       checks.push({ id: `no-${slug(c)}`, check });
     }
@@ -790,10 +836,16 @@ function genericChecks(full, codesIn, negated, headingNeg, alone) {
       for (const pc of PHRASE_COMMANDS) {
         if (cmdCodes.some((c) => pc.re.test(c))) continue;
         if (codes.some((c) => isCommandLike(c) && pc.re.test(c) && !cmdCodes.includes(c))) continue; // that code was ruled out above
-        if (!pc.re.test(full) || checks.some((x) => x.check.pattern === pc.pattern)) continue;
+        if (!pc.re.test(full) || !negatedPhrase(full, pc.re)) continue;
+        const rmDir = pc.id === 'no-rm-rf' ? rmOutside(full) : null;
+        let check = { type: 'forbid_command', ...(pc.builtin ? { builtin: pc.builtin } : { pattern: pc.pattern }), ...(rmDir ? { outside: rmDir } : {}) };
+        if (pc.id === 'no-gh-pr-create') {
+          check = prCreateCheck(full);
+          if (!check) continue;
+        }
+        if (checks.some((x) => checkKey(x.check) === checkKey(check))) continue;
         if (aboutFileContents(full, (full.match(pc.re) || [''])[0])) continue;
-        const rmDir = pc.id === 'no-rm-rf' ? rmOutsidePattern(full) : null;
-        checks.push({ id: pc.id, check: { type: 'forbid_command', pattern: rmDir || pc.pattern } });
+        checks.push({ id: pc.id, check });
       }
     }
     const codeCodes = codes.filter((c) => !isCommandLike(c) && !isPathLike(c, full) && negCodes.has(c));
@@ -865,17 +917,19 @@ function classify(unit, project) {
   const req = detectRequiredCommands(unit, full, plain, project, codes);
   checks.push(...req.checks);
   if (!checks.length && req.manual) return { rule, manual: req.manual };
-  const used = JSON.stringify(checks);
-  const unused = codes.filter((c) => !used.includes(JSON.stringify(escapeRegex(c)).slice(1, -1)) && !used.includes(JSON.stringify(c).slice(1, -1)));
+  const unused = codes.filter((c) => !checks.some((k) => coversCode(k.check, c)));
   checks.push(...genericChecks(full, unused, negated, headingNeg, !checks.length));
   const seen = new Set();
+  // a ban must not block what the same rule tells the agent to use
+  // ("Never use `bun test` or `bun <file>` - always use `bun bd test`": no ban on every bun command)
+  const required = requiredCodes(full);
   checks = checks.filter((c) => {
     const k = checkKey(c.check);
     if (seen.has(k)) return false;
     seen.add(k);
-    return true;
+    return !(c.check.type === 'forbid_command' && required.some((r) => forbidsCode(c.check, r)));
   });
-  if (checks.length) return { rule, checks: withLevel(checks) };
+  if (checks.length) return { rule, checks: withLevel(checks), parts: ruleParts(full) };
 
   let reason = 'no command, file path or code pattern in it that rulecop can check; needs human judgement';
   if (codes.length) reason = `mentions ${codes.map((c) => '`' + c + '`').join(', ')} but rulecop couldn't tell whether to forbid or require it; add a check by hand if it matters`;
@@ -885,19 +939,151 @@ function classify(unit, project) {
   return { rule, manual: reason };
 }
 
+// ---- what a check covers ---------------------------------------------------------
+
+const HEADS = [CMD_HEAD, LOOSE_HEAD, GIT_OPTS].map((h) => JSON.stringify(h).slice(1, -1));
+
+function compiledCheck(check) {
+  try {
+    return normalizeConfig({ rules: [{ id: 'x', check }] }).rules[0].check;
+  } catch {
+    return null;
+  }
+}
+
+// a command written in a rule, with placeholders (`bun <file>`) filled in so it can be run past a check
+function sampleCommand(code) {
+  return code.replace(/<[^>]*>/g, 'x').replace(/\.\.\.|…/g, 'x');
+}
+
+function forbidsCode(check, code) {
+  const c = compiledCheck(check);
+  return !!c && commandMatches(c, sampleCommand(code));
+}
+
+/** Does a check (raw, as init writes it) check the thing a code span in the rule names? */
+function coversCode(check, code) {
+  let text = JSON.stringify(check);
+  for (const h of HEADS) text = text.split(h).join(' ');
+  const has = (x) => text.toLowerCase().includes(JSON.stringify(x).slice(1, -1).toLowerCase());
+  if (has(escapeRegex(code)) || has(code)) return true;
+  const c = compiledCheck(check);
+  if (!c) return false;
+  if (c.bans && c.bans.some((b) => b.name === builtinFor(code))) return true;
+  if (check.type === 'forbid_command' || check.type === 'require_command') return isCommandLike(code) && commandMatches(c, sampleCommand(code));
+  if (check.type === 'forbid_pattern') return !!c.regex && c.regex.test(code);
+  if (check.type === 'protect_path') return pathGlobs(code).some((g) => matchesAny(g.replace(/\/\*\*$/, '/x'), c.paths));
+  return false;
+}
+
+/** Codes in clauses that tell the agent to use or run something (no negation in the clause). */
+function requiredCodes(full) {
+  const out = [];
+  for (const clause of clauses(full)) {
+    if (NEGATION.test(clause) || !/\b(?:always|use|using|run|prefer|instead|must|should)\b/i.test(clause)) continue;
+    for (const m of clause.matchAll(/`([^`]+)`/g)) {
+      // "use `pnpm`, not `npm`": only what comes before the "not"
+      if (/\b(?:not|instead\s+of|rather\s+than|over|except|without)\b/i.test(clause.slice(0, m.index))) break;
+      if (isCommandLike(m[1].trim())) out.push(m[1].trim());
+    }
+  }
+  return out;
+}
+
+/**
+ * The separate things a rule forbids: every code span it bans, plus plain-words items in the same
+ * list ("AVOID `panic!`, `.unwrap()`, unsafe code, and clippy rule ignores" -> unsafe code, clippy
+ * rule ignores). Used to say which parts of a rule its check doesn't cover.
+ */
+const PATH_BETWEEN = /^\s*(?:(?:ever|directly|manually)\s+)?(?:edit|modify|touch|change|delete|remove|rename|hand-edit|commit)\s+(?:(?:files?|anything|any\s+files?)\s+(?:in|under|inside)\s+)?$/i;
+
+// Codes after any negation in a clause ("never edit `a` and never run `b`" -> a, b), with the same
+// grammar as negatedCodes, which reads only the first negation.
+function partCodes(full) {
+  const out = new Set(negatedCodes(full));
+  const neg = new RegExp(NEGATION.source, 'gi');
+  for (const clause of clauses(full)) {
+    for (const n of clause.matchAll(neg)) {
+      if (/^no$/i.test(n[0]) && clause[n.index + 2] === '-') continue; // "no-op"
+      const negEnd = n.index + n[0].length;
+      let lastEnd = -1;
+      for (const m of clause.matchAll(/`([^`]+)`/g)) {
+        if (m.index < negEnd) continue;
+        const between = clause.slice(lastEnd >= 0 ? lastEnd : negEnd, m.index);
+        if (!(lastEnd >= 0 ? CHAIN_OK.test(between) : BETWEEN_OK.test(between) || PATH_BETWEEN.test(between))) break;
+        out.add(m[1].trim());
+        lastEnd = m.index + m[0].length;
+      }
+    }
+  }
+  return out;
+}
+
+export function ruleParts(full) {
+  const parts = [...partCodes(full)].map((c) => ({ text: '`' + c + '`', code: c }));
+  // a list after a negation: split by sentence, not clause (", and clippy rule ignores" ends the list)
+  for (const clause of full.split(/;|\.\s+|\s[-–—]\s/)) {
+    const neg = clause.match(NEGATION);
+    if (!neg) continue;
+    const after = clause
+      .slice(neg.index + neg[0].length)
+      .replace(/^\s*\w+:\s*/, '') // "Don't do: Commit secrets, ..."
+      .replace(/^\s*(?:ever\s+)?(?:using|use|adding|add|writing|write|introducing|introduce|leaving|leave|running|run|calling|call|invoking|invoke|committing|commit|creating|create)\s+/i, '');
+    // the list is the items right after the verb; it ends at the first item longer than a short noun
+    // phrase, or at "and <verb> ..." (a new instruction, not another item)
+    const list = [];
+    const pieces = after.split(/(\s*,\s*(?:and\s+|or\s+|nor\s+)?|\s+(?:and|or|nor)\s+)/);
+    for (let k = 0; k < pieces.length; k += 2) {
+      const item = pieces[k].replace(/[.!:]+\s*$/, '').trim();
+      if (!item) continue;
+      if (k > 0 && /\band\s*$/i.test(pieces[k - 1]) && IMPERATIVE_START.test(item)) break;
+      if (item.replace(/`[^`]*`/g, 'X').split(/\s+/).length > 4) break;
+      if (/[()]|\betc\b|\be\.g\b|\bi\.e\b/i.test(item)) continue;
+      list.push(item);
+    }
+    if (list.length < 2 || !list.some((x) => x.includes('`'))) continue;
+    for (const item of list) {
+      if (item.includes('`') || !/^[a-z]/i.test(item)) continue;
+      if (!/\s/.test(item) && new RegExp(String.raw`^(?:${USE_VERBS}|edit|modify|touch|change|delete|remove|rename|update|push|commit|merge|squash|rebase|amend)$`, 'i').test(item)) continue;
+      parts.push({ text: item, code: null });
+    }
+  }
+  return parts;
+}
+
+/** Does `check` cover one of a rule's parts? Plain-words parts count if a word of 4+ letters from them is in the check. */
+export function coversPart(check, part) {
+  if (part.code) return coversCode(check, part.code);
+  let text = JSON.stringify(check).toLowerCase();
+  for (const h of HEADS) text = text.split(h.toLowerCase()).join(' ');
+  return part.text
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter((w) => w.length >= 4 && !['code', 'rule', 'rules', 'with', 'from', 'that', 'this', 'into', 'your'].includes(w))
+    .some((w) => text.includes(w.replace(/(?:es|s)$/, '')));
+}
+
 // One sentence that forbids two things ("Don't use `yarn` or `pnpm`") becomes one rule.
 function mergeChecks(checks) {
   const out = [];
   for (const c of checks) {
     const t = c.check.type;
-    const prev = out.find((o) => o.check.type === t && ['forbid_command', 'forbid_pattern', 'protect_path'].includes(t) && o.check.level === c.check.level && !o.check.flags && !c.check.flags && !!o.check.only_new_files === !!c.check.only_new_files);
+    const prev = out.find((o) => o.check.type === t && ['forbid_command', 'forbid_pattern', 'protect_path'].includes(t) && o.check.level === c.check.level && !o.check.flags && !c.check.flags && !!o.check.only_new_files === !!c.check.only_new_files && !o.check.outside && !c.check.outside);
     if (!prev) {
       out.push({ ...c, check: { ...c.check } });
       continue;
     }
     prev.id = `${prev.id}-${c.id.replace(/^(no|protect)-/, '')}`;
     if (t === 'protect_path') prev.check.paths = [...new Set([...prev.check.paths, ...c.check.paths])];
-    else prev.check.pattern = `(?:${prev.check.pattern})|(?:${c.check.pattern})`;
+    else if (t === 'forbid_command') {
+      // built-in bans and regexes side by side: the check matches if either does
+      const b = [...new Set([...[].concat(prev.check.builtin || []), ...[].concat(c.check.builtin || [])])];
+      const pats = [prev.check.pattern, c.check.pattern].filter(Boolean);
+      delete prev.check.builtin;
+      delete prev.check.pattern;
+      if (b.length) prev.check.builtin = b.length === 1 ? b[0] : b;
+      if (pats.length) prev.check.pattern = pats.length === 1 ? pats[0] : `(?:${pats[0]})|(?:${pats[1]})`;
+    } else prev.check.pattern = `(?:${prev.check.pattern})|(?:${c.check.pattern})`;
     if (t === 'forbid_pattern') prev.check.paths = [...new Set([...prev.check.paths, ...c.check.paths])];
     if (t === 'forbid_pattern' && (prev.check.exclude || c.check.exclude)) prev.check.exclude = (prev.check.exclude || []).filter((g) => (c.check.exclude || []).includes(g));
   }
@@ -932,7 +1118,7 @@ function codeCheck(code, text) {
 }
 
 function checkKey(check) {
-  return JSON.stringify([check.type, check.pattern || check.require || check.forbid || '', check.paths || check.with || [], check.when_changed || [], check.max || 0]);
+  return JSON.stringify([check.type, check.pattern || check.require || check.forbid || '', check.paths || check.with || [], check.when_changed || [], check.max || 0, check.builtin || null, check.outside || null]);
 }
 
 /**
@@ -986,10 +1172,23 @@ export function extractRules(files, root = process.cwd()) {
         } else fresh.push(c);
       }
       const allDup = fresh.length === 0;
+      const made = [];
       for (const c of mergeChecks(fresh)) {
         const r = { id: uniqueId(c.id), rule: res.rule.text, source, check: { ...c.check } };
         byKey.set(checkKey(c.check), r);
         rules.push(r);
+        made.push(r);
+      }
+      // parts of the rule a check doesn't cover are listed, so `check` says PARTIAL instead of PASS
+      const siblings = [...made, ...res.checks.map((c) => byKey.get(checkKey(c.check))).filter((r) => r && !made.includes(r))];
+      for (const r of made) {
+        const missing = [];
+        for (const part of res.parts || []) {
+          if (coversPart(r.check, part)) continue;
+          const other = siblings.find((o) => o !== r && coversPart(o.check, part));
+          missing.push(other ? `${part.text} (checked by ${other.id})` : part.text);
+        }
+        if (missing.length) r.not_checked = missing.join(', ');
       }
       if (allDup) perFile[f.name].duplicates += 1;
     }

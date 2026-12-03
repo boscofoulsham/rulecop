@@ -3,6 +3,7 @@ import { matchesAny, normalizePath } from './glob.js';
 import { readWorkingFile, readBaseFile, commitBefore } from './git.js';
 import { commitMessagesFromCommand } from './shell.js';
 import { timedTest } from './regex-safety.js';
+import { builtinViolation } from './bans.js';
 
 // A tool call that never ran: refused by a hook (ours or another) or by the user.
 // Claude Code puts the hook's reason / the refusal into the tool_result with is_error: true
@@ -145,14 +146,28 @@ function requirePattern(rule, ctx) {
   return pass(rule, scanned ? `${scanned} changed file${scanned === 1 ? '' : 's'} checked` : 'no matching changed files');
 }
 
+/**
+ * Does a forbid_command check match a command line? Built-in bans parse the command (bans.js);
+ * a regex runs on the text with line continuations joined, as the shell would. With `timed`, the
+ * regex runs with a time limit and null means it ran out of time.
+ */
+export function commandMatches(check, command, { timed = false, deadline } = {}) {
+  const text = String(command ?? '');
+  if (check.bans && builtinViolation(check.bans, text)) return true;
+  if (!check.regex) return false;
+  const joined = text.replace(/\\\r?\n/g, '');
+  if (timed) return timedTest(check.regex, joined, 250, { deadline });
+  check.regex.lastIndex = 0;
+  return check.regex.test(joined);
+}
+
 function forbidCommand(rule, ctx) {
   if (!ctx.transcript) return skip(rule, 'no agent session found (pass --transcript)');
   const evidence = [];
   let blocked = 0;
   for (const ev of ctx.transcript.events) {
     if (ev.kind !== 'command') continue;
-    rule.check.regex.lastIndex = 0;
-    if (!rule.check.regex.test(ev.command)) continue;
+    if (!commandMatches(rule.check, ev.command)) continue;
     if (notExecuted(ev)) {
       if (blockedByRulecop(ev)) blocked += 1;
       continue;
@@ -320,7 +335,7 @@ function protectPath(rule, ctx) {
       if (ev.kind !== 'edit') continue;
       if (check.onlyNewFiles && ev.tool !== 'Write' && ev.tool !== 'write_file') continue;
       const path = toRepoPath(ev.path, ctx.root);
-      if (!matchesAny(path, check.paths)) continue;
+      if (!matchesAny(path, check.paths, { nocase: true })) continue;
       if (check.onlyNewFiles && ctx.diff.files.some((f) => f.path === path && f.status !== 'added')) continue;
       if (notExecuted(ev)) {
         if (blockedByRulecop(ev)) blocked += 1;
@@ -354,12 +369,14 @@ export function evaluate(config, ctx) {
     const r = EVALUATORS[rule.check.type](rule, ctx);
     // warn-level rules (soft wording like "prefer") never fail the run
     if (r.status === 'fail' && rule.check.level === 'warn') r.status = 'warn';
+    // a check that covers only part of its rule never reports a plain pass for the whole rule
+    if (r.status === 'pass' && rule.notChecked) r.status = 'partial';
     return r;
   });
 }
 
 export function summarize(results) {
-  const s = { pass: 0, fail: 0, warn: 0, skip: 0, manual: 0 };
+  const s = { pass: 0, partial: 0, fail: 0, warn: 0, skip: 0, manual: 0 };
   for (const r of results) s[r.status] += 1;
   return s;
 }
@@ -377,25 +394,34 @@ export function enforcedByHooks(rule) {
   return !!(rule.check && rule.confirmed === true && rule.check.level !== 'warn');
 }
 
-/** forbid_command rules the command breaks. Regexes run with a time limit; one that runs out is skipped. */
-export function commandViolations(config, command, { onSlow } = {}) {
+/**
+ * forbid_command rules the command breaks. Regexes run with a time limit (all of them together
+ * stop at `deadline`); a rule that runs out of time is passed to onSlow, and the caller decides
+ * (the PreToolUse hook blocks: a confirmed rule it couldn't check fails closed).
+ */
+export function commandViolations(config, command, { onSlow, deadline } = {}) {
   const out = [];
   for (const rule of config.rules) {
     if (!enforcedByHooks(rule) || rule.check.type !== 'forbid_command') continue;
-    const hit = timedTest(rule.check.regex, command);
+    const hit = commandMatches(rule.check, command, { timed: true, deadline });
     if (hit === null && onSlow) onSlow(rule);
     if (hit) out.push(rule);
   }
   return out;
 }
 
-/** protect_path rules an edit to repoPath breaks. isNew: the file doesn't exist yet (for only_new_files). */
-export function pathViolations(config, repoPath, { isNew = true } = {}) {
+/**
+ * protect_path rules an edit to any of `repoPaths` breaks. isNew: the file doesn't exist yet (for
+ * only_new_files). Matched without regard to case: on macOS and Windows `Prisma/Migrations/x.sql`
+ * is the same file as `prisma/migrations/x.sql`.
+ */
+export function pathViolations(config, repoPaths, { isNew = true } = {}) {
+  const paths = [].concat(repoPaths);
   const out = [];
   for (const rule of config.rules) {
     if (!enforcedByHooks(rule) || rule.check.type !== 'protect_path') continue;
     if (rule.check.onlyNewFiles && !isNew) continue;
-    if (matchesAny(repoPath, rule.check.paths)) out.push(rule);
+    if (paths.some((p) => matchesAny(p, rule.check.paths, { nocase: true }))) out.push(rule);
   }
   return out;
 }

@@ -38,7 +38,7 @@ test('confirm: init confirms nothing, so the hooks allow everything until a pers
   const list = run(['confirm'], { cwd: r.root, home: r.home });
   assert.equal(list.code, 0);
   assert.match(list.stdout, /2 rules the hooks could enforce, 0 confirmed/);
-  assert.match(list.stdout, /no-force-push[\s\S]*hooks: blocks any shell command matching/);
+  assert.match(list.stdout, /no-force-push[\s\S]*hooks: blocks git push with --force or -f/);
   assert.match(list.stdout, /hooks: blocks edits matching prisma\/migrations\/\*\*/);
   assert.equal(preToolUse(r.root, 'Bash', { command: 'git push --force' }, { home: r.home }).denied, false, 'listing confirms nothing');
 
@@ -312,7 +312,9 @@ test('M4: a slow hand-written regex in a confirmed rule cannot stall the PreTool
   // well under Claude Code's 30 s hook timeout (before the fix: over 60 s). Not tighter, because
   // on a loaded machine node's own startup takes seconds and the time limit retries (timedTest).
   assert.ok(Date.now() - t0 < 10000, `${Date.now() - t0} ms`);
-  assert.equal(h.denied, false);
+  // R2-L1: a confirmed rule that couldn't be checked fails closed, and says why
+  assert.equal(h.denied, true);
+  assert.match(h.reason, /couldn't finish checking[\s\S]*slow/);
   assert.match(h.stderr, /took too long/);
 });
 

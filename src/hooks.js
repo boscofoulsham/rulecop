@@ -17,7 +17,7 @@
 //   shell tool is run_shell_command; file tools write_file and replace take tool_input.file_path.
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
-import { join, dirname, isAbsolute, resolve, relative, delimiter } from 'node:path';
+import { join, dirname, basename, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { commandViolations, pathViolations, toRepoPath } from './checks.js';
 import { parseApplyPatch } from './transcripts/codex.js';
@@ -247,24 +247,88 @@ export function toolCallTargets(input) {
   return out;
 }
 
-export function preToolDecision(config, input, root, { onSlow } = {}) {
+// The real path of p, following symlinks; for a file that doesn't exist yet, its nearest existing folder's.
+export function realPath(p) {
+  const tail = [];
+  let cur = resolve(p);
+  for (let i = 0; i < 4096; i++) {
+    try {
+      return join(realpathSync.native(cur), ...tail.reverse());
+    } catch {
+      const up = dirname(cur);
+      if (up === cur) return resolve(p);
+      tail.push(basename(cur));
+      cur = up;
+    }
+  }
+  return resolve(p);
+}
+
+/** Total time the PreToolUse hook spends on regexes: under Claude Code's and Codex's hook timeout (30 s, set by hook install). */
+export const PRE_TOOL_BUDGET_MS = 10000;
+
+/**
+ * Why the hook should deny this tool call, or null. A confirmed forbid_command rule whose regex
+ * ran out of time fails closed: the call is denied and the reason says the rule couldn't be checked.
+ * Paths are compared as written and after resolving symlinks (an edit through a symlinked project
+ * folder, or through a link into a protected folder, is still an edit to that folder).
+ */
+export function preToolDecision(config, input, root, { onSlow, deadline = Date.now() + PRE_TOOL_BUDGET_MS } = {}) {
   const { command, paths } = toolCallTargets(input);
   const hits = [];
-  if (command) for (const r of commandViolations(config, command, { onSlow })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+  const slow = [];
+  const note = (r) => {
+    slow.push(r);
+    if (onSlow) onSlow(r);
+  };
+  if (command) for (const r of commandViolations(config, command, { onSlow: note, deadline })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+  const realRoot = realPath(root);
   for (const p of paths) {
     const abs = isAbsolute(p.path) ? p.path : resolve(input.cwd || root, p.path);
     const rel = toRepoPath(abs, root);
+    const realRel = toRepoPath(realPath(abs), realRoot);
     const isNew = p.op ? p.op === 'add' && !existsSync(abs) : !existsSync(abs);
-    for (const r of pathViolations(config, rel, { isNew })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${rel}]`);
+    const shown = realRel !== rel && !isAbsolute(realRel) ? `${rel} -> ${realRel}` : rel;
+    for (const r of pathViolations(config, [rel, realRel], { isNew })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${shown}]`);
   }
-  if (!hits.length) return null;
-  return `rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}\nFind another way that follows the rule, or ask the user.`;
+  if (!hits.length && !slow.length) return null;
+  const parts = [];
+  if (hits.length) parts.push(`rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}`);
+  if (slow.length) {
+    parts.push(
+      `rulecop blocked this because it couldn't finish checking it: the pattern of confirmed rule${slow.length === 1 ? '' : 's'} ${slow.map((r) => r.id).join(', ')} took too long on this command, so the rule${slow.length === 1 ? ' was' : 's were'} skipped and the command blocked to be safe.` +
+        ` Split the command into smaller ones, or simplify the pattern in .rulecop.yml.`,
+    );
+  }
+  return `${parts.join('\n')}\nFind another way that follows the rule${hits.length + slow.length === 1 ? '' : 's'}, or ask the user.`;
 }
 
-export function preToolOutput(agent, reason) {
-  if (!reason) return agent === 'gemini' ? { decision: 'allow' } : {};
-  if (agent === 'gemini') return { decision: 'deny', reason };
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
+/** systemMessage: a warning for the user (Claude Code, Codex and Gemini CLI all show it). */
+export function preToolOutput(agent, reason, systemMessage) {
+  const extra = systemMessage ? { systemMessage } : {};
+  if (!reason) return agent === 'gemini' ? { decision: 'allow', ...extra } : extra;
+  if (agent === 'gemini') return { decision: 'deny', reason, ...extra };
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }, ...extra };
+}
+
+/**
+ * The folder whose .rulecop.yml applies to a hook call: the agent's project folder
+ * (CLAUDE_PROJECT_DIR, GEMINI_PROJECT_DIR) if it has one, else the nearest folder at or above the
+ * shell's cwd that has one. So a shell inside a nested repo (a submodule, a vendored repo) still
+ * gets the outer project's rules.
+ */
+export function hookConfigRoot(cwd, env = process.env, configName = '.rulecop.yml') {
+  for (const d of [env.CLAUDE_PROJECT_DIR, env.GEMINI_PROJECT_DIR]) {
+    if (d && existsSync(join(d, configName))) return resolve(d);
+  }
+  let d = resolve(cwd || process.cwd());
+  for (let i = 0; i < 4096; i++) {
+    if (existsSync(join(d, configName))) return d;
+    const up = dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+  return null;
 }
 
 export function stopOutput(agent, { block, reason, warning }) {

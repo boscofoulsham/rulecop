@@ -16,17 +16,26 @@ const cpuMs = (u) => (u.user + u.system) / 1000;
  * vm's timeout is wall-clock time, so a process that is starved of CPU (a busy machine, a
  * parallel test run, a suspended laptop) can time out on a trivial regex. A timeout only counts
  * if the process actually spent at least half the budget on the CPU; otherwise it is retried
- * with twice the budget, up to 3 attempts (at most 7x `ms` in all). A genuinely slow regex
- * burns its budget on the first attempt, so on an idle machine it costs no extra time.
+ * with twice the budget. A genuinely slow regex burns its budget on the first attempt (or, on a
+ * busy machine, over several attempts: CPU time used by all attempts together counts).
+ * Without a `deadline` it gives up after 3 attempts (at most 7x `ms`); with one (a Date.now()
+ * time), it keeps retrying a starved run until the deadline and never runs past it.
  */
-export function timedTest(regex, text, ms = 250, { cpuUsage = process.cpuUsage } = {}) {
+export function timedTest(regex, text, ms = 250, { cpuUsage = process.cpuUsage, deadline, now = Date.now } = {}) {
   let budget = ms;
+  let spent = 0;
   for (let attempt = 1; ; attempt++) {
+    const left = deadline === undefined ? budget : Math.min(budget, deadline - now());
+    if (left < 1) return null;
     const before = cpuUsage();
-    const hit = runWithTimeout(regex, text, budget);
+    const hit = runWithTimeout(regex, text, left);
     if (hit !== null) return hit;
-    if (attempt >= 3 || cpuMs(cpuUsage(before)) >= budget / 2) return null;
-    budget *= 2;
+    const used = cpuMs(cpuUsage(before));
+    spent += used;
+    // CPU-bound: this attempt, or all of them together, used the CPU time a slow regex would
+    if (used >= left / 2 || spent >= ms) return null;
+    if (deadline === undefined && attempt >= 3) return null;
+    budget = Math.min(budget * 2, 8 * ms);
   }
 }
 

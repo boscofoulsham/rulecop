@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
+import { BUILTINS, BUILTIN_NAMES } from './bans.js';
 
 export const CONFIG_NAME = '.rulecop.yml';
 export const CHECK_TYPES = [
@@ -46,6 +47,8 @@ export function normalizeConfig(raw, file = CONFIG_NAME) {
     // only rules a person has confirmed (`rulecop confirm`, or by hand) are enforced by the hooks
     if (r.confirmed !== undefined && typeof r.confirmed !== 'boolean') throw new ConfigError(`${where}: confirmed must be true or false`);
     rule.confirmed = r.confirmed === true;
+    // parts of the rule its check doesn't cover (written by init); `check` reports PARTIAL instead of PASS
+    rule.notChecked = r.not_checked !== undefined && r.not_checked !== null && r.not_checked !== false && String(r.not_checked).trim() ? String(r.not_checked).trim() : null;
     if (r.manual !== undefined && r.manual !== null && r.manual !== false) {
       out.push({ ...rule, manual: String(r.manual === true ? 'marked manual' : r.manual) });
       return;
@@ -81,8 +84,22 @@ export function normalizeConfig(raw, file = CONFIG_NAME) {
       check.pattern = String(c.forbid || c.require);
     } else if (c.type === 'judge') {
       check.question = c.question ? String(c.question) : rule.text;
+    } else if (c.type === 'forbid_command' && c.builtin !== undefined) {
+      // built-in bans read the command's arguments instead of matching its text (src/bans.js)
+      const names = asList(c.builtin);
+      const bad = names.find((n) => !BUILTINS[n]);
+      if (!names.length || bad !== undefined) throw new ConfigError(`${where}: builtin must be one or more of ${BUILTIN_NAMES.join(', ')}${bad !== undefined ? ` (got ${JSON.stringify(bad)})` : ''}`);
+      const outside = asList(c.outside).map((d) => d.replace(/^\.\//, '').replace(/\/?$/, '/'));
+      if (outside.length && !names.includes('rm-rf')) throw new ConfigError(`${where}: "outside" only applies to builtin rm-rf`);
+      check.bans = names.map((name) => ({ name, outside: name === 'rm-rf' ? outside : [] }));
+      check.builtin = names;
+      if (c.pattern) {
+        check.pattern = String(c.pattern);
+        check.flags = c.flags ? String(c.flags) : '';
+        check.regex = compile(check.pattern, check.flags, where);
+      }
     } else {
-      if (!c.pattern) throw new ConfigError(`${where}: ${c.type} needs "pattern"`);
+      if (!c.pattern) throw new ConfigError(`${where}: ${c.type} needs "pattern"${c.type === 'forbid_command' ? ' or "builtin"' : ''}`);
       check.pattern = String(c.pattern);
       check.flags = c.flags ? String(c.flags) : '';
       check.regex = compile(check.pattern, check.flags, where);

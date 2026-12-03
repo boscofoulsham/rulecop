@@ -3,8 +3,9 @@
 
 const cache = new Map();
 
-export function globToRegExp(glob) {
-  if (cache.has(glob)) return cache.get(glob);
+export function globToRegExp(glob, { nocase = false } = {}) {
+  const key = nocase ? `i:${glob}` : glob;
+  if (cache.has(key)) return cache.get(key);
   let re = '';
   let i = 0;
   let braceDepth = 0;
@@ -52,8 +53,8 @@ export function globToRegExp(glob) {
       i += 1;
     }
   }
-  const out = new RegExp(`^${re}$`);
-  cache.set(glob, out);
+  const out = new RegExp(`^${re}$`, nocase ? 'i' : '');
+  cache.set(key, out);
   return out;
 }
 
@@ -61,8 +62,8 @@ export function normalizePath(p) {
   return String(p).replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-export function matchesAny(path, globs) {
+export function matchesAny(path, globs, { nocase = false } = {}) {
   if (!globs || globs.length === 0) return true;
   const p = normalizePath(path);
-  return globs.some((g) => globToRegExp(normalizePath(g)).test(p));
+  return globs.some((g) => globToRegExp(normalizePath(g), { nocase }).test(p));
 }

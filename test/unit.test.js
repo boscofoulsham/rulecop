@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { builtinFor, builtinViolation } from '../src/bans.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -142,12 +143,15 @@ test('extract: phrases without backticks and required commands without code', ()
 });
 
 test('commandPattern: flags can appear anywhere, safer variants do not match', () => {
-  const force = new RegExp(commandPattern('git push --force'));
+  // force push and rm -rf are built-in bans that parse the command (src/bans.js)
+  assert.equal(builtinFor('git push --force'), 'force-push');
+  assert.equal(builtinFor('rm -rf'), 'rm-rf');
+  const force = { test: (c) => builtinViolation([{ name: builtinFor('git push --force') }], c) };
   assert.ok(force.test('git push origin main --force'));
   assert.ok(force.test('git push -f origin feat'));
   assert.ok(!force.test('git push --force-with-lease origin feat'));
   assert.ok(!force.test('git push origin feat'));
-  const rm = new RegExp(commandPattern('rm -rf'));
+  const rm = { test: (c) => builtinViolation([{ name: builtinFor('rm -rf') }], c) };
   assert.ok(rm.test('rm -rf dist'));
   assert.ok(rm.test('cd x && rm -fr build'));
   assert.ok(!rm.test('rm file.txt'));

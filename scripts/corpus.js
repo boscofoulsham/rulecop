@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { extractRules } from '../src/extract.js';
 import { normalizeConfig } from '../src/config.js';
 import { matchesAny } from '../src/glob.js';
+import { commandMatches } from '../src/checks.js';
 import { pickBackend, proposeChecks, describeBackend } from '../src/llm.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,7 +90,7 @@ export function measure(manifest, { csv } = {}) {
         const key = r.check.type + (r.check.level === 'warn' ? ' (warn)' : '');
         totals.byType[key] = (totals.byType[key] || 0) + 1;
       } else totals.manual += 1;
-      rows.push([e.repo, r.source, r.check ? r.check.type : 'manual', r.check ? r.check.pattern || (r.check.paths || []).join(' ') || '' : r.manual, r.rule]);
+      rows.push([e.repo, r.source, r.check ? r.check.type : 'manual', r.check ? r.check.pattern || [].concat(r.check.builtin || []).join(' ') || (r.check.paths || []).join(' ') || '' : r.manual, r.rule]);
     }
   }
   for (const root of perRepoRoot.values()) rmSync(root, { recursive: true, force: true });
@@ -119,6 +120,7 @@ function satisfies(rule, expect) {
     case 'require_command':
     case 'forbid_pattern':
       if (expect.file && !(matchesAny(expect.file, c.paths) && !(c.exclude && c.exclude.length && matchesAny(expect.file, c.exclude)))) return false;
+      if (expect.type === 'forbid_command') return expect.match.every((m) => commandMatches(c, m)) && expect.nomatch.every((m) => !commandMatches(c, m));
       return expect.match.every((m) => t(c.regex, m)) && expect.nomatch.every((m) => !t(c.regex, m));
     case 'protect_path':
       return expect.match.every((m) => matchesAny(m, c.paths)) && expect.nomatch.every((m) => !matchesAny(m, c.paths));
@@ -177,7 +179,7 @@ export function evaluateSample(evalDoc, extract = extractRules) {
     if (ok) out.correct += 1;
     else if (it.label === 'not_rule') out.wrongOnNonRule += 1;
     else out.wrongOnRule += 1;
-    out.details.push([it.label, ok ? 'correct' : 'wrong', it.excerpt, checks.map((r) => `${r.check.type}: ${(r.check.pattern || (r.check.paths || r.check.when || []).join(' ')).slice(0, 70)}`).join(' | ')]);
+    out.details.push([it.label, ok ? 'correct' : 'wrong', it.excerpt, checks.map((r) => `${r.check.type}: ${(r.check.pattern || [].concat(r.check.builtin || []).join(' ') || (r.check.paths || r.check.when || []).join(' ')).slice(0, 70)}`).join(' | ')]);
   }
   const rules = out.checkable + out.judgement;
   out.coverage = rules ? out.correct / rules : 0;
