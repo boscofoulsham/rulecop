@@ -84,12 +84,17 @@ export function shellJoin(argv) {
 // it splits a command line into simple commands at ; & | && || ( ) and newlines, removes quotes,
 // escapes and line continuations, drops redirections and comments, and parses the commands inside
 // $( ), backticks, <( ) and >( ). Heredoc bodies are data, unless they are fed to a shell.
-// Not expanded: variables, aliases, functions, globs; scripts are not read.
+// Not expanded: variables, aliases, functions, globs; scripts are not read. `trap` actions are read
+// like `eval` strings.
 
 const MAX_DEPTH = 24;
 // Set when a command line goes past MAX_DEPTH or MAX_WRAPPERS: what is past the limit isn't read,
 // so commandsIn() marks its result `tooComplex` and the bans treat the line as breaking them.
 let limitHit = false;
+// Set when a command line has a loop, a function definition or a trap: a command written early
+// can then run after a `cd` written later (the loop's second pass, a function called after the cd,
+// a trap at exit), so a folder change anywhere counts for the whole line (commandsIn).
+let reorderHit = false;
 
 function lexer(src, start, closer, depth, out) {
   let i = start;
@@ -286,7 +291,17 @@ function lexer(src, start, closer, depth, out) {
       i += 1;
       continue;
     }
+    if (c === '(' && started && word.length > 1 && /[@!+*?]$/.test(word)) {
+      // an extglob group in a word (bash extglob, ksh): tmp/@(..)/src is one word, a pattern
+      const end = skipBalanced(src, i + 1, ')');
+      word += src.slice(i, end);
+      i = end;
+      continue;
+    }
     if (c === '(') {
+      endWord();
+      // `name()` or `name ()`: a function definition, whose body runs whenever it is called
+      if (cmd.argv.filter((w) => !RESERVED.has(w)).length === 1 && /^[ \t]*\)/.test(src.slice(i + 1, i + 64))) reorderHit = true;
       endCmd();
       parens += 1;
       i += 1;
@@ -479,7 +494,7 @@ const WRAPPERS = {
   pkexec: (a) => a.slice(skipOptions(a, 1, '', ['user'])),
   busybox: (a) => a.slice(1),
   // runuser -u bob -- cmd (runuser bob -c '...' is a script, below)
-  runuser: (a) => (a.slice(1).some((w) => /^-[a-zA-Z]*u/.test(w) || w === '--user' || w.startsWith('--user=')) ? a.slice(skipOptions(a, 1, 'ugGw', ['user', 'group', 'supp-group', 'whitelist-environment'])) : null),
+  runuser: (a) => (runuserCommand(a) ? a.slice(skipOptions(a, 1, 'ugGw', ['user', 'group', 'supp-group', 'whitelist-environment'])) : null),
   // flock [opts] <file> cmd...  (flock <fd> takes no command; flock <file> -c '...' is a script, below)
   flock: (a) => a.slice(flockFile(a) + 1),
   // taskset [-c] <mask> cmd... / chrt [opts] <prio> cmd...; with -p they act on a running pid
@@ -494,6 +509,11 @@ const WRAPPERS = {
   bunx: (a) => a.slice(skipOptions(a, 1, 'p', ['package'])),
 };
 
+// runuser -u <user> (or --user) runs the command after its options, not a shell
+function runuserCommand(a) {
+  return a.slice(1).some((w) => /^-[a-zA-Z]*u/.test(w) || w === '--user' || w.startsWith('--user='));
+}
+
 // The index of flock's lock file: flock's options stop at the first word that isn't one
 // (getopt "+..." in util-linux sys-utils/flock.c, https://github.com/util-linux/util-linux).
 function flockFile(a) {
@@ -502,10 +522,15 @@ function flockFile(a) {
 
 // Commands that run a shell script given as one of their arguments (sh -c semantics): the scripts,
 // or null when this form doesn't run one. Every -c is read: su, runuser and script run the last
-// one given (getopt), and reading all of them fails closed.
-function optionValues(a, short, long) {
+// one given (getopt), and reading all of them fails closed. A short option takes the rest of its
+// word as the value, whatever it holds (getopt): `su -c'git push -f'`, `su -lc 'x'`.
+// afterDashes (su, runuser): the words after `--` go to the user's shell, so `su root -- -c 'x'`
+// runs x too (util-linux su(1): "Additional arguments ... are supplied to the user's login shell").
+function optionValues(a, short, long, { afterDashes = false } = {}) {
   const out = [];
-  for (let i = 1; i < a.length; i++) {
+  const letter = short ? short[1] : null;
+  let i = 1;
+  for (; i < a.length; i++) {
     const w = a[i];
     if (w === '--') break;
     if (w === short || long.includes(w)) {
@@ -518,12 +543,29 @@ function optionValues(a, short, long) {
       out.push(w.slice(l.length + 1));
       continue;
     }
-    if (short && /^-[a-zA-Z]+$/.test(w) && w.includes(short[1])) {
-      const rest = w.slice(w.indexOf(short[1]) + 1);
-      if (rest) out.push(rest);
-      else {
-        out.push(a[i + 1] ?? '');
-        i += 1;
+    if (letter && w.length > 1 && w[0] === '-' && w[1] !== '-') {
+      for (let k = 1; k < w.length; k++) {
+        if (w[k] === letter) {
+          const rest = w.slice(k + 1);
+          if (rest) out.push(rest);
+          else {
+            out.push(a[i + 1] ?? '');
+            i += 1;
+          }
+          break;
+        }
+        if (!/[a-zA-Z]/.test(w[k])) break;
+      }
+    }
+  }
+  if (afterDashes && letter && i < a.length) {
+    // su [opts] -- [user] -c 'script': skip the user, then read the shell's own options
+    let j = i + 1;
+    if (j < a.length && !a[j].startsWith('-')) j += 1;
+    for (; j < a.length && /^-[a-zA-Z]+$/.test(a[j]); j++) {
+      if (a[j].includes(letter)) {
+        out.push(a[j + 1] ?? '');
+        break;
       }
     }
   }
@@ -532,8 +574,9 @@ function optionValues(a, short, long) {
 // su - / su -l / runuser -l start a login shell, which changes to the user's home folder
 const loginShell = (a) => a.slice(1).some((w) => w === '-' || w === '--login' || /^-[a-zA-Z]*l[a-zA-Z]*$/.test(w));
 const SCRIPT_RUNNERS = {
-  su: (a) => optionValues(a, '-c', ['--command', '--session-command']),
-  runuser: (a) => optionValues(a, '-c', ['--command', '--session-command']),
+  su: (a) => optionValues(a, '-c', ['--command', '--session-command'], { afterDashes: true }),
+  // runuser -u <user> -- cmd runs a command, not a shell (WRAPPERS below)
+  runuser: (a) => optionValues(a, '-c', ['--command', '--session-command'], { afterDashes: !runuserCommand(a) }),
   script: (a) => optionValues(a, '-c', ['--command']),
   // flock [opts] <file> -c '...': -c is only read as the word right after the lock file
   flock: (a) => {
@@ -558,8 +601,10 @@ function changesFolder(name, opts) {
   if (name === 'sudo') return opts.some((w) => /^-[a-zA-Z]*[Di]/.test(w) || /^--(?:chdir|login)(?:=|$)/.test(w));
   return false;
 }
-// Commands that change the shell's folder for the commands after them
-const CHDIR = new Set(['cd', 'pushd', 'popd']);
+// Commands that change the shell's folder for the commands after them (chdir: zsh's name for cd)
+const CHDIR = new Set(['cd', 'pushd', 'popd', 'chdir']);
+// Loops: a command in the body can run after a cd written later in the body
+const LOOPS = new Set(['for', 'while', 'until', 'select']);
 
 /** For sh/bash/zsh: { script } for -c '...', { file } for a script path, {} for stdin. */
 function shellInvocation(argv) {
@@ -653,6 +698,7 @@ function resolveInto(cmd, depth, out, state) {
   for (let guard = 0; guard < MAX_WRAPPERS; guard++) {
     let k = 0;
     while (k < a.length) {
+      if (LOOPS.has(a[k]) || a[k] === 'function') reorderHit = true;
       if (ASSIGNMENT.test(a[k])) env.push(a[k]);
       else if (a[k] === 'function' && k + 1 < a.length) k += 1; // `function f { ...; }`: skip the name too
       else if (!RESERVED.has(a[k])) break;
@@ -661,11 +707,11 @@ function resolveInto(cmd, depth, out, state) {
     a = a.slice(k);
     if (!a.length) {
       // `HUSKY=0` on its own line sets it for the commands after it
-      state.env.push(...env);
+      for (const e of env) state.env.push(e);
       return;
     }
     const name = commandName(a[0]);
-    if (name === 'export' || name === 'declare' || name === 'typeset') state.env.push(...a.slice(1).filter((w) => ASSIGNMENT.test(w)));
+    if (name === 'export' || name === 'declare' || name === 'typeset') for (const w of a.slice(1)) if (ASSIGNMENT.test(w)) state.env.push(w);
     const scripts = Object.hasOwn(SCRIPT_RUNNERS, name) ? SCRIPT_RUNNERS[name](a) : null;
     if (scripts != null) {
       if ((name === 'su' || name === 'runuser') && loginShell(a)) moved();
@@ -698,6 +744,17 @@ function resolveInto(cmd, depth, out, state) {
       nested(a.slice(1).join(' '));
       return;
     }
+    if (name === 'trap') {
+      // trap [-lp] [--] [action] signal...: the action is a script the shell runs later (at EXIT,
+      // or on a signal), read like eval's. -l and -p only print.
+      reorderHit = true;
+      let i = 1;
+      while (i < a.length && /^-[lp]+$/.test(a[i])) i += 1;
+      if (i > 1) return;
+      if (a[i] === '--') i += 1;
+      if (i < a.length && a[i] !== '-') nested(a[i]);
+      return;
+    }
     if (CHDIR.has(name)) moved();
     emit(a);
     if (name === 'find') {
@@ -725,13 +782,16 @@ function resolveInto(cmd, depth, out, state) {
 }
 
 let memo = { src: null, cmds: null };
+// The variables the built-in bans read (hook managers and git config from the environment)
+const LINE_ENV = /^(?:HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|SKIP|GIT_CONFIG\w*)\+?=/;
 
 /**
  * The commands a command line runs, as argv arrays, with wrappers (sudo, env, xargs, nohup, timeout,
  * su -c, watch, VAR=value, ...) removed and `sh -c '...'`, `eval ...`, `find -exec`,
  * `git submodule foreach` and `git rebase -x` looked into. Each argv has `env`: the VAR=value
  * assignments in force for it, and `cwdMoved` when it runs after a `cd` (or in a folder a wrapper
- * chose), so its relative paths can't be read. The array has `tooComplex` set when the line went
+ * chose), so its relative paths can't be read; in a line with a loop, a function or a trap, a `cd`
+ * anywhere marks every command. The array has `tooComplex` set when the line went
  * past the nesting or wrapper limits, so part of it wasn't read.
  */
 export function commandsIn(src) {
@@ -739,13 +799,23 @@ export function commandsIn(src) {
   const out = [];
   const state = { env: [], movedAt: Infinity };
   limitHit = false;
+  reorderHit = false;
   for (const c of lexCommands(src)) resolveInto(c, 0, out, state);
-  // assignments made on their own (`export HUSKY=0; git commit`) apply to every command in the line
-  if (state.env.length) for (const a of out) a.env = [...a.env, ...state.env];
+  // a loop, function or trap can run a command after a cd written later: the cd counts for all
+  if (reorderHit && state.movedAt !== Infinity) state.movedAt = 0;
+  // assignments made on their own (`export HUSKY=0; git commit`) apply to every command in the line.
+  // Only the variables the bans read are passed on, in one array the commands share (marked
+  // `shared`), so a line with many assignments and many commands isn't copied once per command.
+  const shared = state.env.filter((e) => LINE_ENV.test(e));
+  if (shared.length) {
+    Object.defineProperty(shared, 'shared', { value: true });
+    for (const a of out) a.env = a.env.length ? a.env.concat(shared) : shared;
+  }
   // after a cd (or a wrapper that runs in another folder) the shell's folder isn't known
   for (let k = state.movedAt; k < out.length; k++) out[k].cwdMoved = true;
   out.tooComplex = limitHit;
   limitHit = false;
+  reorderHit = false;
   memo = { src, cmds: out };
   return out;
 }
