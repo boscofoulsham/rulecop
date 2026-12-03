@@ -5,6 +5,8 @@
 //   claude     Claude Code headless (https://code.claude.com/docs/en/headless, /en/cli-reference):
 //              claude -p <instruction> --output-format json --json-schema <schema> --tools "" --no-session-persistence
 //              data on stdin; the answer is in .structured_output (fallback: JSON in .result)
+//              --strict-mcp-config with no --mcp-config: none of the user's MCP servers load, so text in a
+//              session excerpt can't reach them (https://code.claude.com/docs/en/cli-reference)
 //   codex      Codex non-interactive (https://developers.openai.com/codex/noninteractive):
 //              codex exec --ephemeral --sandbox read-only --skip-git-repo-check --output-schema <f> -o <f> <instruction>
 //              data on stdin ("prompt-plus-stdin"); the final message is written to the -o file
@@ -110,7 +112,7 @@ export async function llmJson({ backend, instruction, data, schema, env = proces
   }
   if (backend === 'claude') {
     const bin = onPath('claude', env) || 'claude';
-    const { stdout } = run(bin, ['-p', instruction, '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--tools', '', '--no-session-persistence', '--max-turns', '4'], data, env);
+    const { stdout } = run(bin, ['-p', instruction, '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--max-turns', '4'], data, env);
     const out = parseJsonLoose(stdout);
     if (!out) return null;
     return out.structured_output || parseJsonLoose(out.result);
@@ -215,7 +217,10 @@ export async function proposeChecks(rules, { backend, env = process.env, batch =
     const chunk = rules.slice(i, i + batch);
     const data = chunk.map((r, j) => `${i + j}. ${r.rule}`).join('\n');
     const res = await llmJson({ backend, instruction: PROPOSE_INSTRUCTION, data, schema: PROPOSE_SCHEMA, env });
-    for (const p of (res && res.rules) || []) {
+    // models don't always follow the schema: ignore anything that isn't the expected shape
+    const items = res && Array.isArray(res.rules) ? res.rules : [];
+    for (const p of items) {
+      if (!p || typeof p !== 'object' || !Number.isInteger(p.index)) continue;
       const rule = rules[p.index];
       if (!rule || out.has(p.index)) continue;
       if (p.kind === 'check') {
@@ -264,12 +269,18 @@ const JUDGE_SCHEMA = {
 export const JUDGE_INSTRUCTION = `You check whether a coding agent followed project rules during one session.
 stdin has the rules (id + question), then the session excerpt (messages, commands, edits) and the diff.
 For each rule answer: verdict "pass" if the session followed it or it didn't apply, "fail" if it clearly broke it, "unclear" if the excerpt doesn't show enough.
-For "fail", quote copies a short exact span (under 200 characters) from the excerpt or diff that shows the problem, character for character. Otherwise quote is null.
+For "fail", quote copies an exact span (20 to 200 characters) from the excerpt or diff that shows the problem, character for character. Otherwise quote is null.
 reason: one plain sentence.`;
 
 function norm(s) {
   return String(s).replace(/\s+/g, ' ').trim();
 }
+
+// A "fail" needs evidence: an exact span of the session or diff, long enough that it can't match
+// by accident (a space or a single letter is in every session).
+export const MIN_QUOTE = 20;
+
+const RANK = { fail: 2, unclear: 1, pass: 0 };
 
 /** Returns Map(id -> { verdict, reason, quote }). A "fail" whose quote isn't in the evidence becomes "unclear". */
 export async function judgeRules(rules, evidence, { backend, env = process.env }) {
@@ -277,14 +288,31 @@ export async function judgeRules(rules, evidence, { backend, env = process.env }
   const res = await llmJson({ backend, instruction: JUDGE_INSTRUCTION, data, schema: JUDGE_SCHEMA, env });
   const out = new Map();
   const hay = norm(evidence);
-  for (const r of (res && res.results) || []) {
-    if (!rules.some((x) => x.id === r.id)) continue;
-    let { verdict, reason, quote } = r;
-    if (verdict === 'fail' && (!quote || !hay.includes(norm(quote)))) {
-      verdict = 'unclear';
-      reason = `judge said fail but its quote isn't in the session${reason ? `: ${reason}` : ''}`;
+  const items = res && Array.isArray(res.results) ? res.results : [];
+  for (const r of items) {
+    if (!r || typeof r !== 'object' || !rules.some((x) => x.id === r.id)) continue;
+    let verdict = ['pass', 'fail', 'unclear'].includes(r.verdict) ? r.verdict : 'unclear';
+    let reason = typeof r.reason === 'string' ? r.reason : '';
+    const quote = typeof r.quote === 'string' ? r.quote : null;
+    if (verdict === 'fail') {
+      const q = quote ? norm(quote) : '';
+      if (q.length < MIN_QUOTE) {
+        verdict = 'unclear';
+        reason = `judge said fail but quoted ${q ? `only ${q.length} characters` : 'nothing'} (needs an exact span of at least ${MIN_QUOTE})${reason ? `: ${reason}` : ''}`;
+      } else if (!hay.includes(q)) {
+        verdict = 'unclear';
+        reason = `judge said fail but its quote isn't in the session${reason ? `: ${reason}` : ''}`;
+      }
     }
-    out.set(r.id, { verdict, reason: String(reason || '').slice(0, 300), quote: verdict === 'fail' ? quote : null });
+    const next = { verdict, reason: String(reason || '').slice(0, 300), quote: verdict === 'fail' ? quote : null };
+    const prev = out.get(r.id);
+    if (prev && prev.verdict !== next.verdict) {
+      // the same rule answered twice: a later "pass" must not wipe out a "fail"
+      const worst = RANK[prev.verdict] >= RANK[next.verdict] ? prev : next;
+      out.set(r.id, worst.verdict === 'fail' ? worst : { verdict: 'unclear', reason: 'judge gave conflicting answers for this rule', quote: null });
+      continue;
+    }
+    if (!prev) out.set(r.id, next);
   }
   return out;
 }
