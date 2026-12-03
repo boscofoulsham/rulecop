@@ -16,10 +16,12 @@
 //   output { "decision": "deny", "reason": "..." }; AfterAgent deny forces a retry with reason as the new prompt.
 //   shell tool is run_shell_command; file tools write_file and replace take tool_input.file_path.
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, lstatSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
 import { join, dirname, basename, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
-import { commandViolations, pathViolations, toRepoPath } from './checks.js';
+import { commandViolations, pathViolations, toRepoPath, enforcedByHooks } from './checks.js';
+import { gitHooksFolder } from './git.js';
+import { runWithin } from './regex-safety.js';
 import { parseApplyPatch } from './transcripts/codex.js';
 import { shellJoin } from './shell.js';
 import { tooComplex } from './bans.js';
@@ -269,8 +271,47 @@ export function realPath(p) {
   return resolve(p);
 }
 
+/**
+ * realPath with a cache, for many paths at once (an rm with thousands of targets): each folder is
+ * resolved once, and a path is only looked at again if it is itself a symlink (one lstat). Same
+ * result as realPath: symlinks followed, the missing tail of a path kept as written.
+ */
+export function realPathCached() {
+  const memo = new Map();
+  const real = (p) => {
+    const abs = resolve(p);
+    const hit = memo.get(abs);
+    if (hit !== undefined) return hit;
+    const up = dirname(abs);
+    let out;
+    if (up === abs) out = realPath(abs);
+    else {
+      const here = join(real(up), basename(abs));
+      let link = false;
+      try {
+        const st = lstatSync(here, { throwIfNoEntry: false });
+        link = !!st && st.isSymbolicLink();
+      } catch {
+        link = false; // ENOTDIR and the like: nothing there to follow
+      }
+      out = link ? realPath(here) : here;
+    }
+    memo.set(abs, out);
+    return out;
+  };
+  return real;
+}
+
 /** Total time the PreToolUse hook spends on regexes: under Claude Code's and Codex's hook timeout (30 s, set by hook install). */
 export const PRE_TOOL_BUDGET_MS = 10000;
+/**
+ * Hard limits on reading a command in the PreToolUse hook, so a huge command can't run the hook
+ * into the agent's 30 s timeout (which would let the call through). Past either one the call is
+ * denied with a short note: a command longer than MAX_COMMAND_CHARS isn't read at all, and all the
+ * command checks together stop after PRE_TOOL_LIMIT_MS (wall clock).
+ */
+export const MAX_COMMAND_CHARS = 2 * 1000 * 1000;
+export const PRE_TOOL_LIMIT_MS = 15000;
 
 /**
  * Why the hook should deny this tool call, or null. A confirmed forbid_command rule whose regex
@@ -278,7 +319,7 @@ export const PRE_TOOL_BUDGET_MS = 10000;
  * Paths are compared as written and after resolving symlinks (an edit through a symlinked project
  * folder, or through a link into a protected folder, is still an edit to that folder).
  */
-export function preToolDecision(config, input, root, { onSlow, deadline = Date.now() + PRE_TOOL_BUDGET_MS } = {}) {
+export function preToolDecision(config, input, root, { onSlow, onLimit, deadline = Date.now() + PRE_TOOL_BUDGET_MS, limitMs = PRE_TOOL_LIMIT_MS, maxChars = MAX_COMMAND_CHARS } = {}) {
   const { command, paths } = toolCallTargets(input);
   const hits = [];
   const slow = [];
@@ -287,8 +328,26 @@ export function preToolDecision(config, input, root, { onSlow, deadline = Date.n
     if (onSlow) onSlow(r);
   };
   const cwd = input.cwd ? resolve(input.cwd) : root;
-  if (command) for (const r of commandViolations(config, command, { onSlow: note, deadline, root, cwd, realpath: realPath, exists: existsSync })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
-  const complex = !!(command && hits.length && tooComplex(command));
+  let complex = false;
+  let limit = null;
+  const checksCommands = !!command && config.rules.some((r) => enforcedByHooks(r) && r.check.type === 'forbid_command');
+  if (checksCommands && command.length > maxChars) {
+    limit = `the command is too long for it to check (${command.length.toLocaleString('en-US')} characters; the limit is ${maxChars.toLocaleString('en-US')})`;
+  } else if (checksCommands) {
+    let hooks;
+    const hooksFolder = () => (hooks === undefined ? (hooks = gitHooksFolder(cwd)) : hooks);
+    const ctx = { onSlow: note, deadline, root, cwd, realpath: realPathCached(), exists: existsSync, hooksFolder };
+    const run = runWithin(() => {
+      const rules = commandViolations(config, command, ctx);
+      return { rules, complex: !!(rules.length && tooComplex(command)) };
+    }, limitMs);
+    if (run.timedOut) limit = `checking the command took more than ${Math.round(limitMs / 1000)} seconds`;
+    else {
+      for (const r of run.value.rules) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+      complex = run.value.complex;
+    }
+  }
+  if (limit && onLimit) onLimit(limit);
   const realRoot = realPath(root);
   for (const p of paths) {
     const abs = isAbsolute(p.path) ? p.path : resolve(input.cwd || root, p.path);
@@ -298,8 +357,9 @@ export function preToolDecision(config, input, root, { onSlow, deadline = Date.n
     const shown = realRel !== rel && !isAbsolute(realRel) ? `${rel} -> ${realRel}` : rel;
     for (const r of pathViolations(config, [rel, realRel], { isNew })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${shown}]`);
   }
-  if (!hits.length && !slow.length) return null;
+  if (!hits.length && !slow.length && !limit) return null;
   const parts = [];
+  if (limit) parts.push(`rulecop blocked this because ${limit}, so it can't tell whether it breaks the project's rules. Split it into smaller commands.`);
   if (complex) parts.push(`rulecop blocked this because the command is nested too deeply for it to read in full (more than 24 levels of $( ), sh -c or eval, or more than 32 stacked wrappers like sudo), so it can't tell whether it breaks these rules:\n- ${hits.join('\n- ')}\nSplit it into simpler commands.`);
   else if (hits.length) parts.push(`rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}`);
   if (slow.length) {

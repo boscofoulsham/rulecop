@@ -546,14 +546,22 @@ async function cmdHookPreToolUse(opts) {
     return 0;
   }
   const slow = [];
+  let limit = null;
   const reason = preToolDecision(config, input, root, {
     onSlow: (r) => {
       slow.push(r.id);
       err(`rulecop: rule ${r.id}'s pattern took too long on this command, so it was skipped and the command blocked. Simplify the regex in ${CONFIG_NAME}.\n`);
     },
+    onLimit: (why) => {
+      limit = why;
+      err(`rulecop: blocked a command because ${why}.\n`);
+    },
   });
   // the user sees systemMessage; stderr of a hook that exits 0 isn't shown
-  const warning = slow.length ? `rulecop: rule${slow.length === 1 ? '' : 's'} ${slow.join(', ')} took too long on a command, so rulecop skipped ${slow.length === 1 ? 'it' : 'them'} and blocked the command. Simplify the pattern in ${CONFIG_NAME} if this keeps happening.` : null;
+  const warnings = [];
+  if (limit) warnings.push(`rulecop: blocked a command because ${limit}.`);
+  if (slow.length) warnings.push(`rulecop: rule${slow.length === 1 ? '' : 's'} ${slow.join(', ')} took too long on a command, so rulecop skipped ${slow.length === 1 ? 'it' : 'them'} and blocked the command. Simplify the pattern in ${CONFIG_NAME} if this keeps happening.`);
+  const warning = warnings.length ? warnings.join(' ') : null;
   out(JSON.stringify(preToolOutput(agent, reason, warning)) + '\n');
   return 0;
 }

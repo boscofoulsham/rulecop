@@ -39,6 +39,26 @@ export function timedTest(regex, text, ms = 250, { cpuUsage = process.cpuUsage, 
   }
 }
 
+let outer = null;
+
+/**
+ * fn() with a wall-clock time limit: { value } or { timedOut: true }. Like timedTest, this uses
+ * vm's timeout, which stops any JavaScript running past it (functions from this module included,
+ * and regex calls with their own shorter limits inside it); a blocking system call finishes first.
+ */
+export function runWithin(fn, ms) {
+  if (!outer) outer = vm.createContext({});
+  outer.fn = fn;
+  try {
+    return { value: vm.runInContext('fn()', outer, { timeout: Math.max(1, Math.floor(ms)) }) };
+  } catch (err) {
+    if (err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return { timedOut: true };
+    throw err;
+  } finally {
+    outer.fn = null;
+  }
+}
+
 function runWithTimeout(regex, text, ms) {
   if (!ctx) ctx = vm.createContext({});
   ctx.re = regex;
