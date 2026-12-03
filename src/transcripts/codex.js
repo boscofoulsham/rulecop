@@ -18,6 +18,7 @@
 import { readFileSync, readdirSync, statSync, existsSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { shellJoin } from '../shell.js';
 
 export function codexHome(env = process.env) {
   return env.CODEX_HOME || join(env.HOME || homedir(), '.codex');
@@ -101,8 +102,9 @@ function commandFromArgs(name, args) {
   if (!args || typeof args !== 'object') return null;
   let c = args.command ?? args.cmd;
   if (Array.isArray(c)) {
-    if (c.length >= 3 && /(^|\/)(ba|z)?sh$/.test(c[0]) && /^-l?c$/.test(c[1])) return c.slice(2).join(' ');
-    return c.join(' ');
+    // ["bash", "-lc", script, ...]: the script is what runs (later words are $0, $1, ...)
+    if (c.length >= 3 && /(^|\/)(ba|z)?sh$/.test(c[0]) && /^-l?c$/.test(c[1])) return String(c[2]);
+    return shellJoin(c);
   }
   return typeof c === 'string' ? c : null;
 }

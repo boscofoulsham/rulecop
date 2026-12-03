@@ -58,7 +58,7 @@ test('round3 control: near misses are allowed by all four bans', () => {
 
 // ---- R3-L1: rarer forms that still do the banned thing ------------------------------------------
 
-test('round3 R3-L1: git push --mirror, git reset --h and a few wrappers still get through', { todo: 'R3-L1 in rulecop.review3.md' }, () => {
+test('round3 R3-L1: git push --mirror, git reset --h and a few wrappers still get through', () => {
   // --mirror force-updates remote refs ("+ ... (forced update)" in git 2.43); git 2.43 takes --h as --hard
   assert.ok(hit('force-push', 'git push --mirror origin'));
   assert.ok(hit('reset-hard', 'git reset --h HEAD~1'));
@@ -68,14 +68,14 @@ test('round3 R3-L1: git push --mirror, git reset --h and a few wrappers still ge
   assert.ok(hit('force-push', "su -c 'git push -f' bob"));
 });
 
-test('round3 R3-L2: past the parser limits the bans fail open, not closed', { todo: 'R3-L2 in rulecop.review3.md' }, () => {
+test('round3 R3-L2: past the parser limits the bans fail open, not closed', () => {
   assert.ok(hit('force-push', 'sudo '.repeat(32) + 'git push -f'));
   let nested = 'git push -f';
   for (let i = 0; i < 25; i++) nested = `$(${nested})`;
   assert.ok(hit('force-push', nested));
 });
 
-test('round3 R3-L3: an argv-array command is joined without quoting', { todo: 'R3-L3 in rulecop.review3.md' }, (t) => {
+test('round3 R3-L3: an argv-array command is joined without quoting', (t) => {
   const r = repo(t, { 'AGENTS.md': '- Never `git push --force`.\n' });
   assert.equal(run(['init'], { cwd: r.root, home: r.home }).code, 0);
   assert.equal(run(['confirm', '--all'], { cwd: r.root, home: r.home }).code, 0);
@@ -130,7 +130,7 @@ test('round3 R3-L5: "Never use `--no-verify`" is not reported as partly checked 
 
 // ---- R3-L6: the PreToolUse hook and a broken config ----------------------------------------------
 
-test('round3 R3-L6: a .rulecop.yml the hook cannot parse turns every confirmed rule off without telling the user', { todo: 'R3-L6 in rulecop.review3.md' }, (t) => {
+test('round3 R3-L6: a .rulecop.yml the hook cannot parse turns every confirmed rule off without telling the user', (t) => {
   const r = repo(t, { 'AGENTS.md': '- Never `git push --force`.\n' });
   assert.equal(run(['init'], { cwd: r.root, home: r.home }).code, 0);
   assert.equal(run(['confirm', '--all'], { cwd: r.root, home: r.home }).code, 0);

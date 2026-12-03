@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import YAML from 'yaml';
 import { repoRoot, collectDiff, GitError } from './git.js';
@@ -21,6 +21,7 @@ import {
   resolveHookCommand,
   readStdin,
   preToolDecision,
+  toolCallTargets,
   preToolOutput,
   stopOutput,
   hookConfigRoot,
@@ -512,7 +513,21 @@ async function cmdHookPreToolUse(opts) {
   }
   const input = parseHookInput(await readStdin());
   const root = hookConfigRoot(input.cwd || process.cwd(), process.env, CONFIG_NAME);
-  const config = root ? loadConfig(root) : null;
+  let config = null;
+  try {
+    config = root ? loadConfig(root) : null;
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    // A broken .rulecop.yml would turn every confirmed rule off, so fail closed: block the call
+    // (except an edit to .rulecop.yml itself, so it can be fixed) and tell the user.
+    const { paths } = toolCallTargets(input);
+    const fixing = paths.length > 0 && paths.every((p) => resolve(input.cwd || root, p.path) === join(root, CONFIG_NAME));
+    const warning = `rulecop: ${CONFIG_NAME} can't be read (${e.message}), so rulecop is blocking tool calls until it is fixed. Fix it, or set RULECOP_DISABLE_HOOKS=1 to turn the hooks off.`;
+    const reason = fixing ? null : `rulecop blocked this because ${CONFIG_NAME} can't be read (${e.message}), so it can't check the project's rules. Fix ${CONFIG_NAME} (edits to it are allowed) or ask the user.`;
+    err(`${warning}\n`);
+    out(JSON.stringify(preToolOutput(agent, reason, warning)) + '\n');
+    return 0;
+  }
   if (!config) {
     out(JSON.stringify(preToolOutput(agent, null)) + '\n');
     return 0;
@@ -548,7 +563,15 @@ async function cmdHookStop(opts) {
   }
   const input = parseHookInput(await readStdin());
   const root = hookConfigRoot(input.cwd || process.cwd(), process.env, CONFIG_NAME);
-  if (!root || !loadConfig(root)) {
+  let config = null;
+  try {
+    config = root ? loadConfig(root) : null;
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    out(JSON.stringify(stopOutput(agent, { block: false, warning: `rulecop: ${CONFIG_NAME} can't be read (${e.message}), so no rules were checked this session. Fix it and run \`rulecop check\`.` })) + '\n');
+    return 0;
+  }
+  if (!config) {
     out('{}\n');
     return 0;
   }

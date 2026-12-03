@@ -65,15 +65,16 @@ test('built-in bans: equivalent spellings match, near misses do not', () => {
 
 test('built-in rm-rf with outside: allowed only when every target is under the folder', () => {
   const t = ban('rm-rf', { outside: ['tmp/'] });
-  for (const c of ['rm -rf tmp/a', 'rm -rf ./tmp/a tmp/b', 'rm -r -f "tmp/x y"']) assert.equal(t(c), false, c);
-  for (const c of ['rm -rf build', 'rm -rf tmp/a build', 'rm -rf tmp/../src', 'rm -rf /abs/tmp/x', 'rm -rf tmp', 'rm -rf $DIR']) assert.equal(t(c), true, c);
+  // the folder itself counts as inside it (R3-L7); an absolute path needs the repo root, which the hook passes
+  for (const c of ['rm -rf tmp/a', 'rm -rf ./tmp/a tmp/b', 'rm -r -f "tmp/x y"', 'rm -rf tmp']) assert.equal(t(c), false, c);
+  for (const c of ['rm -rf build', 'rm -rf tmp/a build', 'rm -rf tmp/../src', 'rm -rf /abs/tmp/x', 'rm -rf tmpfoo', 'rm -rf $DIR', 'find tmp | xargs rm -rf']) assert.equal(t(c), true, c);
 });
 
 test('built-in bans: a padded or huge command is parsed in linear time', () => {
   const t0 = Date.now();
   assert.equal(ban('skip-hooks')('git push '.repeat(20000) + '--no-verify'), true);
   assert.equal(ban('force-push')(`cat > big.ts <<'EOF'\n${'export const x = 1;\n'.repeat(50000)}EOF\ngit push --force`), true);
-  assert.equal(ban('force-push')('$('.repeat(5000) + 'git push -f' + ')'.repeat(5000)), false, 'nesting past the depth limit is not parsed (documented)');
+  assert.equal(ban('force-push')('$('.repeat(5000) + 'git push -f' + ')'.repeat(5000)), true, 'nesting past the depth limit fails closed (R3-L2)');
   assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
 });
 
@@ -101,7 +102,7 @@ test('confirm lists what a built-in ban blocks in words, and regexes without the
   const r = repo(t, { 'CLAUDE.md': '- Never `git push --force`.\n- Never run `npm publish`.\n' });
   run(['init'], { cwd: r.root, home: r.home });
   const list = run(['confirm'], { cwd: r.root, home: r.home }).stdout;
-  assert.match(list, /hooks: blocks git push with --force or -f \(also combined, like -fu\) or a \+refspec[^\n]*--force-with-lease is allowed/);
+  assert.match(list, /hooks: blocks git push with --force or -f \(also combined, like -fu\), --mirror or a \+refspec[^\n]*--force-with-lease is allowed/);
   assert.doesNotMatch(list, /sudo\|npx\|bunx/, 'the command-start prefix is shown as a placeholder');
 });
 

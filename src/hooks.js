@@ -21,6 +21,8 @@ import { join, dirname, basename, isAbsolute, resolve, relative, delimiter } fro
 import { homedir } from 'node:os';
 import { commandViolations, pathViolations, toRepoPath } from './checks.js';
 import { parseApplyPatch } from './transcripts/codex.js';
+import { shellJoin } from './shell.js';
+import { tooComplex } from './bans.js';
 
 export const AGENTS = ['claude', 'codex', 'gemini'];
 
@@ -236,8 +238,10 @@ export function toolCallTargets(input) {
   const out = { command: null, paths: [] };
   if (['Bash', 'PowerShell', 'run_shell_command', 'shell', 'exec_command'].includes(name)) {
     if (typeof ti.command === 'string') out.command = ti.command;
-    else if (Array.isArray(ti.command)) out.command = ti.command.join(' ');
+    else if (Array.isArray(ti.command)) out.command = shellJoin(ti.command); // argv: quote each word
     else if (typeof ti.cmd === 'string') out.command = ti.cmd;
+    // PowerShell escapes with a backtick (`--force is --force); the parser reads POSIX shell, so drop them
+    if (name === 'PowerShell' && out.command) out.command = out.command.replace(/`\r?\n/g, ' ').replace(/`(.)/g, '$1');
   } else if (name === 'apply_patch') {
     out.paths = parseApplyPatch(ti.command || ti.input || ti.patch || '').map((f) => ({ path: f.path, op: f.op }));
   } else if (['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'write_file', 'replace'].includes(name)) {
@@ -281,7 +285,9 @@ export function preToolDecision(config, input, root, { onSlow, deadline = Date.n
     slow.push(r);
     if (onSlow) onSlow(r);
   };
-  if (command) for (const r of commandViolations(config, command, { onSlow: note, deadline })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+  const cwd = input.cwd ? resolve(input.cwd) : root;
+  if (command) for (const r of commandViolations(config, command, { onSlow: note, deadline, root, cwd, realpath: realPath })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+  const complex = !!(command && hits.length && tooComplex(command));
   const realRoot = realPath(root);
   for (const p of paths) {
     const abs = isAbsolute(p.path) ? p.path : resolve(input.cwd || root, p.path);
@@ -293,7 +299,8 @@ export function preToolDecision(config, input, root, { onSlow, deadline = Date.n
   }
   if (!hits.length && !slow.length) return null;
   const parts = [];
-  if (hits.length) parts.push(`rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}`);
+  if (complex) parts.push(`rulecop blocked this because the command is nested too deeply for it to read in full (more than 24 levels of $( ), sh -c or eval, or more than 32 stacked wrappers like sudo), so it can't tell whether it breaks these rules:\n- ${hits.join('\n- ')}\nSplit it into simpler commands.`);
+  else if (hits.length) parts.push(`rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}`);
   if (slow.length) {
     parts.push(
       `rulecop blocked this because it couldn't finish checking it: the pattern of confirmed rule${slow.length === 1 ? '' : 's'} ${slow.map((r) => r.id).join(', ')} took too long on this command, so the rule${slow.length === 1 ? ' was' : 's were'} skipped and the command blocked to be safe.` +

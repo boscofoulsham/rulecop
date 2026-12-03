@@ -64,6 +64,17 @@ export function commitMessagesFromCommand(command) {
   return out;
 }
 
+/**
+ * An argv array as one shell command line, each word quoted when it needs it, so
+ * ["git", "commit", "-m", "a; b"] stays one command and ["bash", "-lc", "x y"] keeps its script.
+ */
+export function shellJoin(argv) {
+  return argv.map((w) => {
+    const s = String(w);
+    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+  }).join(' ');
+}
+
 // ---- commands in a shell command line ------------------------------------------
 //
 // The built-in bans (force push, rm -rf, reset --hard, skipping hooks) look at the commands a
@@ -76,6 +87,9 @@ export function commitMessagesFromCommand(command) {
 // Not expanded: variables, aliases, functions, globs; scripts are not read.
 
 const MAX_DEPTH = 24;
+// Set when a command line goes past MAX_DEPTH or MAX_WRAPPERS: what is past the limit isn't read,
+// so commandsIn() marks its result `tooComplex` and the bans treat the line as breaking them.
+let limitHit = false;
 
 function lexer(src, start, closer, depth, out) {
   let i = start;
@@ -103,7 +117,10 @@ function lexer(src, start, closer, depth, out) {
   };
   const sub = (from, close) => {
     // a command substitution: its commands run too; its value is unknown, so the word keeps a marker
-    if (depth >= MAX_DEPTH) return skipBalanced(src, from, close);
+    if (depth >= MAX_DEPTH) {
+      limitHit = true;
+      return skipBalanced(src, from, close);
+    }
     return lexer(src, from, close, depth + 1, out);
   };
   const readHeredocs = () => {
@@ -305,6 +322,7 @@ function backtick(src, at, depth, out) {
     } else body += src[i++];
   }
   if (depth < MAX_DEPTH) lexer(body, 0, null, depth + 1, out);
+  else limitHit = true;
   return i + 1;
 }
 
@@ -339,13 +357,40 @@ export function lexCommands(src, depth = 0) {
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
-// reserved words that can come before a command (POSIX 2.4); `for x in ...` and `case` aren't commands anyway
-const RESERVED = new Set(['!', '{', '}', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'time', '[[', 'coproc']);
+// reserved words that can come before a command (POSIX 2.4); `for x in ...` and `case` aren't commands anyway.
+// `time` is read as a wrapper below, so `time -p cmd` skips its option.
+const RESERVED = new Set(['!', '{', '}', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', '[[', 'coproc']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish']);
 
-/** The command name without its directory: /usr/bin/git -> git, C:\\Git\\bin\\git.exe -> git. */
+/**
+ * The command name without its directory, in lower case: /usr/bin/git -> git,
+ * C:\\Git\\bin\\git.exe -> git, Git -> git (macOS and Windows file systems ignore case, so `Git push`
+ * and `RM -rf` run git and rm there).
+ */
 export function commandName(word) {
-  return String(word).replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
+  return String(word).replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+}
+
+// git options that come before the subcommand and take the next word (https://git-scm.com/docs/git)
+const GIT_GLOBAL_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
+
+/** { sub, args, configs } for a git command, or null. configs: the -c / --config-env values. */
+export function gitCommand(argv) {
+  if (!argv.length || commandName(argv[0]) !== 'git') return null;
+  const configs = [];
+  let i = 1;
+  while (i < argv.length && argv[i].startsWith('-')) {
+    const a = argv[i];
+    if (GIT_GLOBAL_ARG.has(a)) {
+      if (a === '-c' || a === '--config-env') configs.push(argv[i + 1] ?? '');
+      i += 2;
+      continue;
+    }
+    if (a.startsWith('--config-env=')) configs.push(a.slice(13));
+    i += 1;
+  }
+  if (i >= argv.length) return null;
+  return { sub: argv[i], args: argv.slice(i + 1), configs };
 }
 
 /**
@@ -426,6 +471,50 @@ const WRAPPERS = {
   chronic: (a) => a.slice(skipOptions(a, 1)),
   unbuffer: (a) => a.slice(skipOptions(a, 1)),
   caffeinate: (a) => a.slice(skipOptions(a, 1, 'tw')),
+  pkexec: (a) => a.slice(skipOptions(a, 1, '', ['user'])),
+  busybox: (a) => a.slice(1),
+  // runuser -u bob -- cmd (runuser bob -c '...' is a script, below)
+  runuser: (a) => (a.slice(1).some((w) => /^-[a-zA-Z]*u/.test(w) || w === '--user' || w.startsWith('--user=')) ? a.slice(skipOptions(a, 1, 'ugGw', ['user', 'group', 'supp-group', 'whitelist-environment'])) : null),
+  // flock [opts] <file> cmd...  (flock <fd> takes no command)
+  flock: (a) => a.slice(skipOptions(a, 1, 'wEc', ['timeout', 'wait', 'conflict-exit-code']) + 1),
+  // taskset [-c] <mask> cmd... / chrt [opts] <prio> cmd...; with -p they act on a running pid
+  taskset: (a) => (a.slice(1, skipOptions(a, 1)).some((o) => /^-[a-zA-Z]*p|^--pid/.test(o)) ? null : a.slice(skipOptions(a, 1) + 1)),
+  chrt: (a) => (a.slice(1, skipOptions(a, 1, 'TPD')).some((o) => /^-[a-zA-Z]*p|^--pid/.test(o)) ? null : a.slice(skipOptions(a, 1, 'TPD', ['sched-runtime', 'sched-period', 'sched-deadline']) + 1)),
+  strace: (a) => a.slice(skipOptions(a, 1, 'abeEIoOpPsSuUX', ['output', 'signal', 'trace', 'user', 'string-limit'])),
+  ltrace: (a) => a.slice(skipOptions(a, 1, 'aeEfFlLnopsSuxX', ['output', 'library'])),
+  // dotenv -e .env -- cmd (dotenv-cli); npx <pkg> args runs the package's command
+  dotenv: (a) => (a.includes('--') ? a.slice(a.indexOf('--') + 1) : a.slice(skipOptions(a, 1, 'ecvp'))),
+  'dotenv-cli': (a) => (a.includes('--') ? a.slice(a.indexOf('--') + 1) : a.slice(skipOptions(a, 1, 'ecvp'))),
+  npx: (a) => a.slice(skipOptions(a, 1, 'p', ['package'])),
+  bunx: (a) => a.slice(skipOptions(a, 1, 'p', ['package'])),
+};
+
+// Commands that run a shell script given as one of their arguments (sh -c semantics): the script,
+// or null when this form doesn't run one.
+function optionValue(a, short, long) {
+  for (let i = 1; i < a.length; i++) {
+    const w = a[i];
+    if (w === '--') break;
+    if (w === short || long.includes(w)) return a[i + 1] ?? '';
+    for (const l of long) if (w.startsWith(l + '=')) return w.slice(l.length + 1);
+    if (short && /^-[a-zA-Z]+$/.test(w) && w.includes(short[1])) {
+      const rest = w.slice(w.indexOf(short[1]) + 1);
+      return rest || (a[i + 1] ?? '');
+    }
+  }
+  return null;
+}
+const SCRIPT_RUNNERS = {
+  su: (a) => optionValue(a, '-c', ['--command', '--session-command']),
+  runuser: (a) => optionValue(a, '-c', ['--command', '--session-command']),
+  script: (a) => optionValue(a, '-c', ['--command']),
+  flock: (a) => optionValue(a, '-c', ['--command']),
+  npx: (a) => optionValue(a, '-c', ['--call']),
+  // watch runs its arguments, joined with spaces, through sh -c (unless -x)
+  watch: (a) => {
+    const i = skipOptions(a, 1, 'nq', ['interval', 'equexit']);
+    return a.slice(i).join(' ');
+  },
 };
 
 /** For sh/bash/zsh: { script } for -c '...', { file } for a script path, {} for stdin. */
@@ -458,63 +547,139 @@ function shellInvocation(argv) {
   return {};
 }
 
-function resolveInto(cmd, depth, out) {
+// Wrappers stacked deeper than this aren't read; the line counts as too complex (fails closed).
+const MAX_WRAPPERS = 32;
+
+// git subcommands that run another command: `submodule foreach <cmd>`, `rebase -x <cmd>`, `bisect run <cmd>`
+function gitRuns(a) {
+  const g = gitCommand(a);
+  if (!g) return [];
+  const out = [];
+  if (g.sub === 'submodule') {
+    let i = g.args.indexOf('foreach');
+    if (i !== -1) {
+      i += 1;
+      while (i < g.args.length && /^(?:--recursive|-q|--quiet|--)$/.test(g.args[i])) i += 1;
+      const rest = g.args.slice(i);
+      // one word is run by the shell; several are run as a command (git submodule docs)
+      if (rest.length === 1) out.push({ script: rest[0] });
+      else if (rest.length) out.push({ argv: rest });
+    }
+  } else if (g.sub === 'rebase') {
+    for (let i = 0; i < g.args.length; i++) {
+      const w = g.args[i];
+      if (w === '--') break;
+      if (w === '-x' || w === '--exec') out.push({ script: g.args[++i] ?? '' });
+      else if (w.startsWith('--exec=')) out.push({ script: w.slice(7) });
+      else if (/^-[a-zA-Z]*x/.test(w) && !w.startsWith('--')) {
+        const rest = w.slice(w.indexOf('x') + 1);
+        out.push({ script: rest || (g.args[++i] ?? '') });
+      }
+    }
+  } else if (g.sub === 'bisect' && g.args[0] === 'run') out.push({ argv: g.args.slice(1) });
+  return out;
+}
+
+function resolveInto(cmd, depth, out, state) {
   let a = cmd.argv;
-  for (let guard = 0; guard < 32; guard++) {
+  const env = [];
+  const nested = (src) => {
+    if (depth >= MAX_DEPTH) {
+      limitHit = true;
+      return;
+    }
+    for (const c of lexCommands(src, depth + 1)) resolveInto(c, depth + 1, out, state);
+  };
+  const emit = (argv) => {
+    const e = [...env];
+    out.push(Object.assign(argv, { env: e }));
+  };
+  for (let guard = 0; guard < MAX_WRAPPERS; guard++) {
     let k = 0;
-    while (k < a.length && (ASSIGNMENT.test(a[k]) || RESERVED.has(a[k]))) k += 1;
+    while (k < a.length) {
+      if (ASSIGNMENT.test(a[k])) env.push(a[k]);
+      else if (a[k] === 'function' && k + 1 < a.length) k += 1; // `function f { ...; }`: skip the name too
+      else if (!RESERVED.has(a[k])) break;
+      k += 1;
+    }
     a = a.slice(k);
-    if (!a.length) return;
+    if (!a.length) {
+      // `HUSKY=0` on its own line sets it for the commands after it
+      state.env.push(...env);
+      return;
+    }
     const name = commandName(a[0]);
+    if (name === 'export' || name === 'declare' || name === 'typeset') state.env.push(...a.slice(1).filter((w) => ASSIGNMENT.test(w)));
+    const script = Object.hasOwn(SCRIPT_RUNNERS, name) ? SCRIPT_RUNNERS[name](a) : null;
+    if (script != null) {
+      nested(script);
+      return;
+    }
     const wrap = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
     if (wrap) {
       const rest = wrap(a);
       if (!rest) return;
+      for (const w of a.slice(0, Math.max(0, a.length - rest.length))) if (ASSIGNMENT.test(w)) env.push(w);
       a = rest;
       continue;
     }
-    if (SHELLS.has(name) && depth < MAX_DEPTH) {
+    if (SHELLS.has(name)) {
       const inv = shellInvocation(a);
       if (inv.script !== undefined) {
-        for (const c of lexCommands(inv.script, depth + 1)) resolveInto(c, depth + 1, out);
+        nested(inv.script);
         return;
       }
       if (inv.file === undefined) {
         // commands on stdin: a heredoc or here-string fed to the shell
-        for (const body of cmd.heredocs) for (const c of lexCommands(body, depth + 1)) resolveInto(c, depth + 1, out);
+        for (const body of cmd.heredocs) nested(body);
       }
-      out.push(a);
+      emit(a);
       return;
     }
-    if (name === 'eval' && depth < MAX_DEPTH) {
-      for (const c of lexCommands(a.slice(1).join(' '), depth + 1)) resolveInto(c, depth + 1, out);
+    if (name === 'eval') {
+      nested(a.slice(1).join(' '));
       return;
     }
-    out.push(a);
+    emit(a);
     if (name === 'find') {
       // find ... -exec rm -rf {} ; runs rm
       for (let i = 1; i < a.length; i++) {
         if (!/^-(?:exec|execdir|ok|okdir)$/.test(a[i])) continue;
         let j = i + 1;
         while (j < a.length && a[j] !== ';' && a[j] !== '+') j += 1;
-        resolveInto({ argv: a.slice(i + 1, j), heredocs: [] }, depth + 1, out);
+        resolveInto({ argv: a.slice(i + 1, j), heredocs: [] }, depth + 1, out, state);
         i = j;
       }
     }
+    for (const r of gitRuns(a)) {
+      if (r.script !== undefined) nested(r.script);
+      else resolveInto({ argv: r.argv, heredocs: [] }, depth + 1, out, state);
+    }
     return;
   }
+  // more stacked wrappers than MAX_WRAPPERS: the rest isn't read
+  limitHit = true;
 }
 
 let memo = { src: null, cmds: null };
 
 /**
  * The commands a command line runs, as argv arrays, with wrappers (sudo, env, xargs, nohup, timeout,
- * VAR=value, ...) removed and `sh -c '...'`, `eval ...` and `find -exec` looked into.
+ * su -c, watch, VAR=value, ...) removed and `sh -c '...'`, `eval ...`, `find -exec`,
+ * `git submodule foreach` and `git rebase -x` looked into. Each argv has `env`: the VAR=value
+ * assignments in force for it. The array has `tooComplex` set when the line went past the nesting
+ * or wrapper limits, so part of it wasn't read.
  */
 export function commandsIn(src) {
   if (memo.src === src) return memo.cmds;
   const out = [];
-  for (const c of lexCommands(src)) resolveInto(c, 0, out);
+  const state = { env: [] };
+  limitHit = false;
+  for (const c of lexCommands(src)) resolveInto(c, 0, out, state);
+  // assignments made on their own (`export HUSKY=0; git commit`) apply to every command in the line
+  if (state.env.length) for (const a of out) a.env = [...a.env, ...state.env];
+  out.tooComplex = limitHit;
+  limitHit = false;
   memo = { src, cmds: out };
   return out;
 }

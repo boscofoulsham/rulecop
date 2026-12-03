@@ -110,7 +110,7 @@ export function eventsFromClaudeObjects(objects) {
       for (const block of content) {
         if (!block || block.type !== 'tool_use' || byId.has(block.id)) continue;
         const input = block.input || {};
-        const base = { tool: block.name, ts: o.timestamp || null, id: block.id, seq: seq++ };
+        const base = { tool: block.name, ts: o.timestamp || null, id: block.id, seq: seq++, cwd: o.cwd || null };
         let ev = null;
         if (COMMAND_TOOLS.has(block.name) && typeof input.command === 'string') {
           ev = { ...base, kind: 'command', command: input.command };

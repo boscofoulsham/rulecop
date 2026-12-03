@@ -151,9 +151,9 @@ function requirePattern(rule, ctx) {
  * a regex runs on the text with line continuations joined, as the shell would. With `timed`, the
  * regex runs with a time limit and null means it ran out of time.
  */
-export function commandMatches(check, command, { timed = false, deadline } = {}) {
+export function commandMatches(check, command, { timed = false, deadline, root, cwd, realpath } = {}) {
   const text = String(command ?? '');
-  if (check.bans && builtinViolation(check.bans, text)) return true;
+  if (check.bans && builtinViolation(check.bans, text, { root, cwd, realpath })) return true;
   if (!check.regex) return false;
   const joined = text.replace(/\\\r?\n/g, '');
   if (timed) return timedTest(check.regex, joined, 250, { deadline });
@@ -167,7 +167,7 @@ function forbidCommand(rule, ctx) {
   let blocked = 0;
   for (const ev of ctx.transcript.events) {
     if (ev.kind !== 'command') continue;
-    if (!commandMatches(rule.check, ev.command)) continue;
+    if (!commandMatches(rule.check, ev.command, { root: ctx.root, cwd: ev.cwd })) continue;
     if (notExecuted(ev)) {
       if (blockedByRulecop(ev)) blocked += 1;
       continue;
@@ -399,11 +399,11 @@ export function enforcedByHooks(rule) {
  * stop at `deadline`); a rule that runs out of time is passed to onSlow, and the caller decides
  * (the PreToolUse hook blocks: a confirmed rule it couldn't check fails closed).
  */
-export function commandViolations(config, command, { onSlow, deadline } = {}) {
+export function commandViolations(config, command, { onSlow, deadline, root, cwd, realpath } = {}) {
   const out = [];
   for (const rule of config.rules) {
     if (!enforcedByHooks(rule) || rule.check.type !== 'forbid_command') continue;
-    const hit = commandMatches(rule.check, command, { timed: true, deadline });
+    const hit = commandMatches(rule.check, command, { timed: true, deadline, root, cwd, realpath });
     if (hit === null && onSlow) onSlow(rule);
     if (hit) out.push(rule);
   }

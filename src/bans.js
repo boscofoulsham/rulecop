@@ -10,29 +10,9 @@
 // git and GNU tools accept an unambiguous prefix of a long option (--no-veri, --recur), so those count.
 
 import { posix } from 'node:path';
-import { commandsIn, commandName } from './shell.js';
+import { commandsIn, commandName, gitCommand } from './shell.js';
 
-// git options that come before the subcommand and take the next word
-const GIT_GLOBAL_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
-
-/** { sub, args, configs } for a git command, or null. */
-export function gitCommand(argv) {
-  if (commandName(argv[0]) !== 'git') return null;
-  const configs = [];
-  let i = 1;
-  while (i < argv.length && argv[i].startsWith('-')) {
-    const a = argv[i];
-    if (GIT_GLOBAL_ARG.has(a)) {
-      if (a === '-c' || a === '--config-env') configs.push(argv[i + 1] ?? '');
-      i += 2;
-      continue;
-    }
-    if (a.startsWith('--config-env=')) configs.push(a.slice(13));
-    i += 1;
-  }
-  if (i >= argv.length) return null;
-  return { sub: argv[i], args: argv.slice(i + 1), configs };
-}
+export { gitCommand };
 
 // A value that looks like an option is read as one, so `-o --force` can't hide a --force (fails closed).
 const LOOKS_LIKE_OPTION = /^-{1,2}[A-Za-z][\w-]*(?:=.*)?$/;
@@ -85,34 +65,97 @@ function forcePush(argv) {
   const g = gitCommand(argv);
   if (!g || g.sub !== 'push') return false;
   const s = scanArgs(g.args, { shortArg: 'o', longArg: ['repo', 'receive-pack', 'exec', 'push-option'] });
-  // --force-with-lease and --force-if-includes are the safe forms and are allowed
-  return s.shorts.has('f') || s.longs.includes('force') || s.positionals.some((p) => p.startsWith('+'));
+  // --force-with-lease and --force-if-includes are the safe forms and are allowed.
+  // --mirror force-updates every remote ref ("(forced update)" in git 2.43); no other push option starts with "m"
+  return s.shorts.has('f') || s.longs.includes('force') || hasLong(s.longs, 'mirror', 1) || s.positionals.some((p) => p.startsWith('+'));
 }
 
 function resetHard(argv) {
   const g = gitCommand(argv);
   if (!g || g.sub !== 'reset') return false;
-  return hasLong(scanArgs(g.args).longs, 'hard', 2);
+  // git takes any unique prefix: no other reset option starts with "h", so `--h` is a hard reset (git 2.43)
+  return hasLong(scanArgs(g.args).longs, 'hard', 1);
 }
 
-// git -c core.hooksPath=/dev/null turns every hook off
-const NO_HOOKS_PATH = /^core\.hookspath=(?:|\/dev\/null|nul)$/i;
+// A core.hooksPath that turns hooks off: empty, /dev/null, nul, or any path outside the repo
+// (absolute, ~ or a variable), which fails closed. Relative paths (.githooks, .husky) keep hooks on.
+function hooksOff(value) {
+  const v = String(value).trim();
+  return v === '' || /^(?:\/|~|\$|[A-Za-z]:|nul$)/i.test(v);
+}
+function hooksPathConfig(c) {
+  const m = String(c).match(/^\s*core\.hookspath(?:=(.*))?$/is);
+  return m ? hooksOff(m[1] ?? '') : false;
+}
+
+// Environment variables that make a hook manager skip its hooks:
+//   husky      HUSKY=0 (v9, https://typicode.github.io/husky/how-to.html), HUSKY_SKIP_HOOKS=1 (v4)
+//   lefthook   LEFTHOOK=0 (https://lefthook.dev/usage/envs/LEFTHOOK.html)
+//   pre-commit SKIP=<hook ids> (https://pre-commit.com/#temporarily-disabling-hooks)
+//   git        GIT_CONFIG_PARAMETERS / GIT_CONFIG_KEY_<n> setting core.hooksPath
+const HOOK_RUNNING = new Set(['commit', 'push', 'merge', 'rebase', 'am', 'cherry-pick', 'revert', 'pull', 'checkout', 'switch']);
+function envSkipsHooks(env) {
+  const vars = {};
+  for (const e of env || []) {
+    const i = e.indexOf('=');
+    vars[e.slice(0, i).replace(/\+$/, '')] = e.slice(i + 1);
+  }
+  if (vars.HUSKY !== undefined && /^(?:0|false)$/i.test(vars.HUSKY)) return true;
+  if (vars.HUSKY_SKIP_HOOKS !== undefined && vars.HUSKY_SKIP_HOOKS !== '' && vars.HUSKY_SKIP_HOOKS !== '0') return true;
+  if (vars.LEFTHOOK !== undefined && /^(?:0|false)$/i.test(vars.LEFTHOOK)) return true;
+  if (vars.SKIP) return true;
+  if (vars.GIT_CONFIG_PARAMETERS && /core\.hookspath/i.test(vars.GIT_CONFIG_PARAMETERS)) return true;
+  for (const [k, v] of Object.entries(vars)) {
+    const n = k.match(/^GIT_CONFIG_KEY_(\d+)$/);
+    if (n && /^core\.hookspath$/i.test(v) && hooksOff(vars[`GIT_CONFIG_VALUE_${n[1]}`] ?? '')) return true;
+  }
+  return false;
+}
 
 function skipHooks(argv) {
   const g = gitCommand(argv);
   if (!g) return false;
-  if (g.configs.some((c) => NO_HOOKS_PATH.test(c.trim()))) return true;
+  if (g.configs.some(hooksPathConfig)) return true;
+  if (HOOK_RUNNING.has(g.sub) && envSkipsHooks(argv.env)) return true;
+  if (g.sub === 'config') {
+    // git config [--local|--global] core.hooksPath /dev/null
+    const pos = scanArgs(g.args, { shortArg: 'f', longArg: ['file', 'blob', 'type', 'default', 'comment'] }).positionals;
+    const k = pos.findIndex((p) => /^core\.hookspath$/i.test(p));
+    if (k !== -1 && pos[k + 1] !== undefined && hooksOff(pos[k + 1])) return true;
+  }
   const commit = g.sub === 'commit';
   const s = scanArgs(g.args, commit ? { shortArg: 'mFCct', shortOptional: 'Su', longArg: ['message', 'file', 'reuse-message', 'reedit-message', 'fixup', 'squash', 'author', 'date', 'template', 'cleanup', 'trailer', 'pathspec-from-file'] } : {});
   return hasLong(s.longs, 'no-verify', 7) || (commit && s.shorts.has('n'));
 }
 
-function under(path, dir) {
-  const p = posix.normalize(String(path).replace(/\\/g, '/'));
-  return !p.startsWith('/') && !p.startsWith('../') && p !== '..' && p.startsWith(dir);
+// Is `path` (as written in an rm command) inside folder `dir` of the repo? Relative paths are read
+// from the shell's cwd when known (else the repo root), absolute ones against the repo root; with
+// ctx.realpath (the hook), the target after following symlinks has to be inside too.
+function under(path, dir, ctx = {}) {
+  const d = posix.normalize(String(dir).replace(/\\/g, '/')).replace(/^\.\/|\/+$/g, '');
+  const raw = String(path).replace(/\\/g, '/');
+  const root = ctx.root ? String(ctx.root).replace(/\\/g, '/') : null;
+  const inside = (rel) => {
+    const p = posix.normalize(rel);
+    return !!d && !posix.isAbsolute(p) && p !== '..' && !p.startsWith('../') && (p === d || p.startsWith(d + '/'));
+  };
+  let rel;
+  if (raw.startsWith('/')) {
+    if (!root) return false;
+    rel = posix.relative(root, raw);
+  } else if (root && ctx.cwd) {
+    rel = posix.relative(root, posix.resolve(String(ctx.cwd).replace(/\\/g, '/'), raw));
+  } else rel = raw;
+  if (!inside(rel)) return false;
+  if (ctx.realpath && root) {
+    const real = String(ctx.realpath(posix.join(root, rel))).replace(/\\/g, '/');
+    const realRoot = String(ctx.realpath(root)).replace(/\\/g, '/');
+    if (!inside(posix.relative(realRoot, real))) return false;
+  }
+  return true;
 }
 
-function rmRf(argv, { outside = [] } = {}) {
+function rmRf(argv, { outside = [] } = {}, ctx = {}) {
   if (commandName(argv[0]) !== 'rm') return false;
   // GNU rm reads options anywhere before "--", not only before the file names
   const s = scanArgs(argv.slice(1));
@@ -120,15 +163,15 @@ function rmRf(argv, { outside = [] } = {}) {
   const force = s.shorts.has('f') || hasLong(s.longs, 'force', 1);
   if (!recursive || !force) return false;
   if (!outside.length) return true;
-  // "never rm -rf outside tmp/": allowed when every target is under one of the folders
-  return s.positionals.some((p) => !outside.some((d) => under(p, d)));
+  // "never rm -rf outside tmp/": allowed when every target is in one of the folders (or is the folder)
+  return !s.positionals.length || s.positionals.some((p) => !outside.some((d) => under(p, d, ctx)));
 }
 
 export const BUILTINS = {
   'force-push': {
     test: forcePush,
     label: 'git push --force',
-    describe: 'git push with --force or -f (also combined, like -fu) or a +refspec, with any git options before push (git -C dir push); --force-with-lease is allowed',
+    describe: 'git push with --force or -f (also combined, like -fu), --mirror or a +refspec, with any git options before push (git -C dir push); --force-with-lease is allowed',
   },
   'rm-rf': {
     test: rmRf,
@@ -143,20 +186,31 @@ export const BUILTINS = {
   'skip-hooks': {
     test: skipHooks,
     label: '--no-verify',
-    describe: 'git commands with --no-verify, git commit -n, and git -c core.hooksPath=/dev/null',
+    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath outside the repo (git -c core.hooksPath=/dev/null, git config core.hooksPath /dev/null), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
   },
 };
 
 export const BUILTIN_NAMES = Object.keys(BUILTINS);
 
-/** Does the command line run something one of the bans forbids? bans: [{ name, outside }] */
-export function builtinViolation(bans, command) {
+/**
+ * Does the command line run something one of the bans forbids? bans: [{ name, outside }].
+ * ctx: { root, cwd, realpath } for rm-rf's `outside` folders. A line too deeply nested to read
+ * completely counts as a violation (fails closed); `tooComplex(command)` tells the caller why.
+ */
+export function builtinViolation(bans, command, ctx = {}) {
+  if (!bans.length) return false;
   const cmds = commandsIn(command);
+  if (cmds.tooComplex) return true;
   for (const b of bans) {
     const def = BUILTINS[b.name];
-    if (cmds.some((argv) => def.test(argv, b))) return true;
+    if (cmds.some((argv) => def.test(argv, b, ctx))) return true;
   }
   return false;
+}
+
+/** Did the command line go past the parser's nesting or wrapper limits? */
+export function tooComplex(command) {
+  return !!commandsIn(command).tooComplex;
 }
 
 /** The built-in ban a command written in a rule names (`git push --force` -> force-push), or null. */
