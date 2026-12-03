@@ -65,7 +65,7 @@ async function fetchAll(manifest) {
 
 export function measure(manifest, { csv } = {}) {
   const rows = [];
-  const totals = { files: 0, rules: 0, checks: 0, manual: 0, byType: {} };
+  const totals = { files: 0, rules: 0, checks: 0, partial: 0, manual: 0, byType: {} };
   const perRepoRoot = new Map();
   for (const e of manifest.files) {
     const p = cachePath(e.repo, e.file);
@@ -87,6 +87,7 @@ export function measure(manifest, { csv } = {}) {
       totals.rules += 1;
       if (r.check) {
         totals.checks += 1;
+        if (r.not_checked) totals.partial += 1;
         const key = r.check.type + (r.check.level === 'warn' ? ' (warn)' : '');
         totals.byType[key] = (totals.byType[key] || 0) + 1;
       } else totals.manual += 1;
@@ -260,7 +261,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       console.log(`covered by a correct check or a judge rule: ${(((r.correct + r.judgedReal) / real) * 100).toFixed(1)}% (${r.correct + r.judgedReal}/${real})`);
     } else if (cmd === 'measure') {
       const t = measure(manifest, { csv: arg === '--csv' ? val : null });
-      console.log(`files: ${t.files}  rules: ${t.rules}  checks: ${t.checks}  manual: ${t.manual}  coverage: ${(t.coverage * 100).toFixed(1)}%`);
+      console.log(`files: ${t.files}  rules: ${t.rules}  checks: ${t.checks} (${t.partial} partial)  manual: ${t.manual}  coverage: ${(t.coverage * 100).toFixed(1)}%`);
       for (const [k, v] of Object.entries(t.byType).sort((a, b) => b[1] - a[1])) console.log(`  ${k.padEnd(24)} ${v}`);
     } else {
       console.error('usage: node scripts/corpus.js fetch | measure [--csv out.csv] | eval [--details] | build <list>');

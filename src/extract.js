@@ -1025,9 +1025,11 @@ function partCodes(full) {
 // Negations that tell the agent not to do something. Bare "not", "cannot" and "stop" only count in
 // "use `x`, not `y`" (a contrast with a code after it); "no" only at the start of a clause.
 const DIRECTIVE_NEG = /\b(?:never|don'?t|do\s+not|must\s+not|mustn'?t|should\s+not|shouldn'?t|avoid|not\s+allowed|forbidden|prohibited|banned|not\s+permitted|off[- ]limits|under\s+no\s+circumstances|refrain\s+from)\b/i;
-const POSITIVE_DIRECTIVE = /\b(?:always|must|should|make\s+sure|ensure|(?<!\b(?:may|might|can|could|will|would)\s+)(?:required?|requires)|needs?\s+to|has\s+to|have\s+to|remember\s+to|be\s+sure\s+to)\b/i;
+const POSITIVE_DIRECTIVE = /\b(?:always|must|should|make\s+sure|ensure|needs?\s+(?:a|an)\b|(?<!\b(?:may|might|can|could|will|would)\s+)(?:required?|requires)|needs?\s+to|has\s+to|have\s+to|remember\s+to|be\s+sure\s+to)\b/i;
 // where the banned items end: an exception, a reason or the alternative
 const BAN_END = /\b(?:unless|except|other\s+than|instead|rather\s+than|so\s+that|because|since|as\s+(?:it|they|this|that)|which|so|in\s+order\s+to|to\s+(?:bypass|avoid|get\s+around|work\s+around|skip|silence|speed\s+up|make|force|fix|verify|check|test))\b|,\s*(?:use|prefer|try)\b|\s[-–—]\s|:\s+(?=[A-Z])/i;
+// verbs that start an instruction but aren't in IMPERATIVE_START (which also decides what is a rule)
+const MORE_IMPERATIVES = /^(?:regenerate|generate|take|fix|set|inject|pass|re-?run|install|copy|move|target|wait|retry|rebuild|restart|bump|prefix|pull|fetch|sign|squash|amend|request|label|link|add)\b/i;
 // where the required part of a positive instruction ends: a reason or an example
 const DO_END = /\b(?:so\s+that|so|because|since|which|for\s+example|e\.g\.|such\s+as|like|as\s+in)\b|\s[-–—]\s/i;
 const QUALIFIER = /^(?:for|in|on|to|from|when|with|by|at|inside|outside|within|during|after|before|if|unless|while|so|because)\b/i;
@@ -1059,7 +1061,11 @@ function directiveClauses(full) {
   for (const sentence of prot.split(/(?<=[.!?])\s+(?=[A-Z`"(])/).map((x) => x.replace(/\u2024/g, '.'))) {
     for (const c of sentence.split(/;\s*|\s[-–—]\s|,\s*(?:and\s+|but\s+|or\s+)?(?=(?:never|don'?t|do\s+not|avoid|always|use|prefer|instead|make\s+sure|ensure)\b)/i)) {
       const t = c.trim();
-      if (t) out.push(t);
+      if (!t) continue;
+      // "run `x` and fix what it reports": a second instruction joined with "and" (only outside a ban,
+      // where "and" joins the banned items)
+      if (DIRECTIVE_NEG.test(t)) out.push(t);
+      else out.push(...t.split(/,?\s+and\s+(?=(?:fix|run|commit|include|keep|review|push|pass|add|update|take|re-?run|regenerate|make\s+sure|ensure)\b)/i).filter(Boolean));
     }
   }
   return out;
@@ -1137,7 +1143,8 @@ export function ruleParts(full, { hasBan = false } = {}) {
       }
       continue;
     }
-    if (!(IMPERATIVE_START.test(lead.replace(LEADING_CLAUSE, '')) || POSITIVE_DIRECTIVE.test(clause))) continue;
+    const bare = lead.replace(LEADING_CLAUSE, '').replace(/^(?:on|in|during|with|without|at)\b[^,]{0,80},\s*/i, '');
+    if (!(IMPERATIVE_START.test(bare) || MORE_IMPERATIVES.test(bare) || POSITIVE_DIRECTIVE.test(clause))) continue;
     // "use `anyio`, not ..." / "prefer `type`": the alternative to a ban
     if (hasBan && (/^(?:use|prefer|instead|try)\b/i.test(lead.replace(LEADING_CLAUSE, '')) || /\b(?:instead|rather\s+than|over)\b/i.test(clause))) continue;
     // codes in "(or `x`)" and "(e.g. `x`)" are alternatives and examples; after "so"/"because" a reason
@@ -1146,7 +1153,8 @@ export function ruleParts(full, { hasBan = false } = {}) {
     if (cut !== -1) head = head.slice(0, cut + 1);
     const codes = codeSpans(head);
     if (codes.length) for (const c of codes) add({ text: '`' + c + '`', code: c, required: true });
-    else add({ text: shortText(head), clause: true });
+    // what the instruction is about, without its condition and leading verb ("When adding X, add meaningful tests" -> meaningful tests)
+    else add({ text: shortText(head), clause: true, core: head.replace(/^(?:\w+(?:\s+\w+){0,3}:\s+)/, '').replace(LEADING_CLAUSE, '').replace(/^(?:always\s+|please\s+)?[a-z-]+\s+/i, '') });
   }
   // a code span left open at the end of a truncated rule ("and no `INSERT ...")
   const ticks = full.match(/`/g) || [];
@@ -1205,7 +1213,7 @@ export function coversPart(check, part) {
     if (!rest.length || rest.some((w) => checkText(check).includes(w.replace(/(?:es|s)$/, '')))) return true;
   }
   const text = checkText(check);
-  const words = part.text
+  const words = (part.core || part.text)
     .toLowerCase()
     .split(/[^a-z0-9_-]+/)
     .filter((w) => w.length >= 4 && !PART_STOP.has(w));
@@ -1214,10 +1222,11 @@ export function coversPart(check, part) {
     const short = part.text.toLowerCase().split(/[^a-z0-9_-]+/).filter((w) => w.length >= 2 && !['a', 'an', 'the', 'or', 'and', 'to', 'of'].includes(w));
     return short.length ? short.some((w) => new RegExp(`\\b${escapeRegex(w.replace(/s$/, ''))}`).test(text)) : !part.clause;
   }
-  const stem = (w) => (w.length > 5 ? w.replace(/(?:ers|er|ing|ed|es|s)$/, '') : w.replace(/(?:es|s)$/, ''));
+  const stem = (w) => (w.length > 5 ? w.replace(/(?:ers|er|ing|ed|es|s)$/, '').replace(/([b-df-hj-np-tv-z])\1$/, '$1') : w.replace(/(?:es|s)$/, ''));
   const hit = (w) => text.includes(stem(w)) || text.includes(w.replace(/-/g, ' ')) || text.includes(w.replace(/-/g, ''));
   // a clause needs one of its words in the check; a list item names one thing, so at least half of its words
-  if (part.clause) return words.some(hit);
+  // a clause is covered when the check names what it is about (one of its first two words) or two of its words
+  if (part.clause) return words.slice(0, 2).some(hit) || words.filter(hit).length >= 2;
   return words.filter(hit).length * 2 >= words.length;
 }
 
