@@ -18,7 +18,7 @@
     "corpus:eval": "node scripts/corpus.js measure && node scripts/corpus.js eval"
   },
   "engines": {
-    "node": ">=18.17"
+    "node": ">=22"
   },
   "repository": {
     "type": "git",
