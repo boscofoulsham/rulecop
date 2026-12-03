@@ -1,6 +1,6 @@
 // Review round 2 (Gate 2): is `init` honest about what it can and can't check, and do the round-1
 // false positives stay fixed on the real corpus sentences? Rule texts are short excerpts from the public
-// instruction files in corpus/manifest.json. `todo` tests reproduce findings in rulecop.review2.md.
+// instruction files in corpus/manifest.json. Tests named after a finding reproduced it in rulecop.review2.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -50,7 +50,7 @@ test('round2 H1 recheck: compliant actions on round-1 corpus sentences stay allo
 
 // ---- honesty: a check that covers only part of its rule -----------------------------------
 
-test('round2 honesty: a check that covers only some of the things a rule bans says so (finding R2-M2)', { todo: 'R2-M2' }, () => {
+test('round2 honesty: a check that covers only some of the things a rule bans says so (finding R2-M2)', () => {
   // astral-sh/uv AGENTS.md: the check covers panic!/unreachable!/.unwrap(), not unsafe code or clippy ignores.
   // prisma/prisma AGENTS.md: the check bans npm but not npx.
   for (const text of ['- AVOID using `panic!`, `unreachable!`, `.unwrap()`, unsafe code, and clippy rule ignores\n', '- Use `pnpm`, not `npm`. Never use `npx`.\n']) {
@@ -60,11 +60,12 @@ test('round2 honesty: a check that covers only some of the things a rule bans sa
     // either the remainder is checked too, or the rule carries a visible "only part of this is checked" marker
     const npxChecked = /npx/.test(text) ? rules.some((r) => r.check.type === 'forbid_command' && compiled(r).regex.test('npx prisma generate')) : true;
     const unsafeChecked = /unsafe/.test(text) ? rules.some((r) => r.check.type === 'forbid_pattern' && compiled(r).regex.test('    unsafe { ptr.read() }')) : true;
-    assert.ok((npxChecked && unsafeChecked) || /partial|only part|covers only|not checked:/i.test(covered), `${text.trim()} -> ${covered}`);
+    // init writes the marker as `not_checked:` in .rulecop.yml ("not_checked" in this JSON)
+    assert.ok((npxChecked && unsafeChecked) || /partial|only part|covers only|not[ _]checked"?:/i.test(covered), `${text.trim()} -> ${covered}`);
   }
 });
 
-test('round2 honesty: a forbid_command never bans the command the same rule tells you to use (finding R2-L4)', { todo: 'R2-L4' }, () => {
+test('round2 honesty: a forbid_command never bans the command the same rule tells you to use (finding R2-L4)', () => {
   // oven-sh/bun CLAUDE.md: "Never use `bun test` or `bun <file>` directly - always use `bun bd test`"
   const rules = rulesFor('- **Never use `bun test` or `bun <file>` directly** - always use `bun bd test` or `bun bd <command>`. `bun bd` compiles & runs the debug build.\n');
   const bans = rules.filter((r) => r.check && r.check.type === 'forbid_command').map(compiled);

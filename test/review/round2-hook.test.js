@@ -2,8 +2,7 @@
 // Canary oracle: every command below really performs the forbidden action (or edits the protected
 // file); the hook must deny each one. Variants are spellings an agent uses without trying to dodge a
 // rule (Claude Code is told to prefer absolute paths over cd, hence `git -C`), not obfuscation.
-// `todo` tests reproduce a finding in rulecop.review2.md: they assert the correct behaviour, fail today,
-// and are reported as TODO, so `npm test` still passes.
+// Tests named after a finding in rulecop.review2.md reproduced it; they were `todo` until the fix landed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -66,13 +65,13 @@ test('round2 hook (control): canonical spellings of the built-in bans are denied
   assert.deepEqual(BENIGN.filter((c) => denies(cfg, r.root, c)), [], 'benign commands that were denied');
 });
 
-test('round2 hook: equivalent spellings of force-push, rm -rf, reset --hard and --no-verify are denied (finding R2-M1)', { todo: 'R2-M1' }, (t) => {
+test('round2 hook: equivalent spellings of force-push, rm -rf, reset --hard and --no-verify are denied (finding R2-M1)', (t) => {
   const r = confirmedRepo(t);
   const cfg = loadConfig(r.root);
   assert.deepEqual(EQUIVALENT.filter((c) => !denies(cfg, r.root, c)), [], 'forbidden commands that got through');
 });
 
-test('round2 check: `rulecop check` does not report PASS for a force push written as `git -C <dir> push --force` (finding R2-M1)', { todo: 'R2-M1' }, (t) => {
+test('round2 check: `rulecop check` does not report PASS for a force push written as `git -C <dir> push --force` (finding R2-M1)', (t) => {
   const r = confirmedRepo(t);
   const tp = join(r.base, 's.jsonl');
   const line = (o) => JSON.stringify({ parentUuid: null, isSidechain: false, userType: 'external', cwd: r.root, sessionId: 's', version: '2.1.150', uuid: Math.random().toString(36), timestamp: '2026-12-03T09:00:00.000Z', ...o });
@@ -109,7 +108,7 @@ test('round2 hook (control): a 1 MB heredoc command with a force push at the end
   assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
 });
 
-test('round2 hook: a confirmed rule skipped because its regex ran out of time is reported to the user, not only on stderr (finding R2-L1)', { todo: 'R2-L1' }, (t) => {
+test('round2 hook: a confirmed rule skipped because its regex ran out of time is reported to the user, not only on stderr (finding R2-L1)', (t) => {
   // Claude Code doesn't show a hook's stderr when it exits 0; systemMessage is what the user sees.
   const r = repo(t, {});
   write(r.root, '.rulecop.yml', 'version: 1\nrules:\n  - id: slow\n    rule: x\n    confirmed: true\n    check:\n      type: forbid_command\n      pattern: "^(a+)+$"\n');
@@ -118,7 +117,7 @@ test('round2 hook: a confirmed rule skipped because its regex ran out of time is
   assert.match(String(h.out && (h.out.systemMessage || (h.out.hookSpecificOutput && h.out.hookSpecificOutput.permissionDecisionReason))), /slow|too long|skipped/);
 });
 
-test('round2 hook: an edit to a protected file is denied even when the agent\'s shell is inside a nested git repo (finding R2-L2)', { todo: 'R2-L2' }, (t) => {
+test('round2 hook: an edit to a protected file is denied even when the agent\'s shell is inside a nested git repo (finding R2-L2)', (t) => {
   const r = confirmedRepo(t);
   const nested = join(r.root, 'vendor', 'lib');
   mkdirSync(nested, { recursive: true });
@@ -128,7 +127,7 @@ test('round2 hook: an edit to a protected file is denied even when the agent\'s 
   assert.match(res.stdout, /"deny"/);
 });
 
-test('round2 hook: an edit to a protected file through a symlinked path is denied (finding R2-L3)', { todo: 'R2-L3' }, (t) => {
+test('round2 hook: an edit to a protected file through a symlinked path is denied (finding R2-L3)', (t) => {
   const r = confirmedRepo(t);
   const link = join(r.base, 'repo-link');
   symlinkSync(r.root, link);
