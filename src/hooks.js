@@ -20,7 +20,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, lstat
 import { join, dirname, basename, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { commandViolations, pathViolations, toRepoPath, enforcedByHooks } from './checks.js';
-import { gitHooksFolder } from './git.js';
+import { gitHooksFolder, hooksFolderLookup } from './git.js';
 import { runWithin } from './regex-safety.js';
 import { parseApplyPatch } from './transcripts/codex.js';
 import { shellJoin } from './shell.js';
@@ -305,10 +305,11 @@ export function realPathCached() {
 /** Total time the PreToolUse hook spends on regexes: under Claude Code's and Codex's hook timeout (30 s, set by hook install). */
 export const PRE_TOOL_BUDGET_MS = 10000;
 /**
- * Hard limits on reading a command in the PreToolUse hook, so a huge command can't run the hook
- * into the agent's 30 s timeout (which would let the call through). Past either one the call is
- * denied with a short note: a command longer than MAX_COMMAND_CHARS isn't read at all, and all the
- * command checks together stop after PRE_TOOL_LIMIT_MS (wall clock).
+ * Hard limits on reading a tool call in the PreToolUse hook, so a huge one can't run the hook into
+ * the agent's 30 s timeout (which would let the call through). Past either one the call is denied
+ * with a short note: a command longer than MAX_COMMAND_CHARS isn't read at all, and all the checks
+ * together (the command's, and the paths an edit or a patch changes) stop after PRE_TOOL_LIMIT_MS
+ * (wall clock).
  */
 export const MAX_COMMAND_CHARS = 2 * 1000 * 1000;
 export const PRE_TOOL_LIMIT_MS = 15000;
@@ -320,7 +321,6 @@ export const PRE_TOOL_LIMIT_MS = 15000;
  * folder, or through a link into a protected folder, is still an edit to that folder).
  */
 export function preToolDecision(config, input, root, { onSlow, onLimit, deadline = Date.now() + PRE_TOOL_BUDGET_MS, limitMs = PRE_TOOL_LIMIT_MS, maxChars = MAX_COMMAND_CHARS } = {}) {
-  const { command, paths } = toolCallTargets(input);
   const hits = [];
   const slow = [];
   const note = (r) => {
@@ -330,36 +330,50 @@ export function preToolDecision(config, input, root, { onSlow, onLimit, deadline
   const cwd = input.cwd ? resolve(input.cwd) : root;
   let complex = false;
   let limit = null;
-  const checksCommands = !!command && config.rules.some((r) => enforcedByHooks(r) && r.check.type === 'forbid_command');
-  if (checksCommands && command.length > maxChars) {
-    limit = `the command is too long for it to check (${command.length.toLocaleString('en-US')} characters; the limit is ${maxChars.toLocaleString('en-US')})`;
-  } else if (checksCommands) {
-    let hooks;
-    const hooksFolder = () => (hooks === undefined ? (hooks = gitHooksFolder(cwd)) : hooks);
-    const ctx = { onSlow: note, deadline, root, cwd, realpath: realPathCached(), exists: existsSync, hooksFolder };
-    const run = runWithin(() => {
-      const rules = commandViolations(config, command, ctx);
-      return { rules, complex: !!(rules.length && tooComplex(command)) };
-    }, limitMs);
-    if (run.timedOut) limit = `checking the command took more than ${Math.round(limitMs / 1000)} seconds`;
-    else {
-      for (const r of run.value.rules) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
-      complex = run.value.complex;
+  let reading = 'the tool call';
+  // everything that grows with the size of the call (parsing a patch, the command checks, each
+  // changed path) runs inside one wall-clock limit
+  const run = runWithin(() => {
+    const { command, paths } = toolCallTargets(input);
+    const out = { rules: [], complex: false, paths: [] };
+    const checksCommands = !!command && config.rules.some((r) => enforcedByHooks(r) && r.check.type === 'forbid_command');
+    if (checksCommands && command.length > maxChars) {
+      out.tooLong = `the command is too long for it to check (${command.length.toLocaleString('en-US')} characters; the limit is ${maxChars.toLocaleString('en-US')})`;
+      return out;
     }
+    if (checksCommands) {
+      reading = 'the command';
+      let hooks;
+      const hooksFolder = () => (hooks === undefined ? (hooks = gitHooksFolder(cwd)) : hooks);
+      const ctx = { onSlow: note, deadline, root, cwd, realpath: realPathCached(), exists: existsSync, hooksFolder, hooksFolderAt: hooksFolderLookup() };
+      out.rules = commandViolations(config, command, ctx);
+      out.complex = !!(out.rules.length && tooComplex(command));
+    }
+    if (paths.length) {
+      reading = command ? 'the tool call' : 'the files it changes';
+      const realRoot = realPath(root);
+      for (const p of paths) {
+        const abs = isAbsolute(p.path) ? p.path : resolve(input.cwd || root, p.path);
+        const rel = toRepoPath(abs, root);
+        const realRel = toRepoPath(realPath(abs), realRoot);
+        const isNew = p.op ? p.op === 'add' && !existsSync(abs) : !existsSync(abs);
+        const shown = realRel !== rel && !isAbsolute(realRel) ? `${rel} -> ${realRel}` : rel;
+        for (const r of pathViolations(config, [rel, realRel], { isNew })) out.paths.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${shown}]`);
+      }
+    }
+    return out;
+  }, limitMs);
+  if (run.timedOut) limit = `checking ${reading} took more than ${Math.max(1, Math.round(limitMs / 1000))} second${Math.round(limitMs / 1000) > 1 ? 's' : ''}`;
+  else if (run.value.tooLong) limit = run.value.tooLong;
+  else {
+    for (const r of run.value.rules) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
+    complex = run.value.complex;
+    hits.push(...run.value.paths);
   }
   if (limit && onLimit) onLimit(limit);
-  const realRoot = realPath(root);
-  for (const p of paths) {
-    const abs = isAbsolute(p.path) ? p.path : resolve(input.cwd || root, p.path);
-    const rel = toRepoPath(abs, root);
-    const realRel = toRepoPath(realPath(abs), realRoot);
-    const isNew = p.op ? p.op === 'add' && !existsSync(abs) : !existsSync(abs);
-    const shown = realRel !== rel && !isAbsolute(realRel) ? `${rel} -> ${realRel}` : rel;
-    for (const r of pathViolations(config, [rel, realRel], { isNew })) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${shown}]`);
-  }
   if (!hits.length && !slow.length && !limit) return null;
   const parts = [];
-  if (limit) parts.push(`rulecop blocked this because ${limit}, so it can't tell whether it breaks the project's rules. Split it into smaller commands.`);
+  if (limit) parts.push(`rulecop blocked this because ${limit}, so it can't tell whether it breaks the project's rules. ${reading === 'the files it changes' ? 'Split the change into smaller ones.' : 'Split it into smaller commands.'}`);
   if (complex) parts.push(`rulecop blocked this because the command is nested too deeply for it to read in full (more than 24 levels of $( ), sh -c or eval, or more than 32 stacked wrappers like sudo), so it can't tell whether it breaks these rules:\n- ${hits.join('\n- ')}\nSplit it into simpler commands.`);
   else if (hits.length) parts.push(`rulecop blocked this: it breaks ${hits.length === 1 ? 'a project rule' : 'project rules'}.\n- ${hits.join('\n- ')}`);
   if (slow.length) {

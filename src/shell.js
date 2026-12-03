@@ -375,6 +375,9 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 // reserved words that can come before a command (POSIX 2.4); `for x in ...` and `case` aren't commands anyway.
 // `time` is read as a wrapper below, so `time -p cmd` skips its option.
 const RESERVED = new Set(['!', '{', '}', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', '[[', 'coproc']);
+// Keywords followed by a condition, and the words that end a condition or body in zsh's short forms
+const ZSH_CONDITION = new Set(['if', 'elif', 'while', 'until']);
+const ZSH_SPLIT = new Set(['{', '}', 'then', 'else', 'elif', 'fi', 'do', 'done', 'always']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish']);
 
 /**
@@ -388,29 +391,35 @@ export function commandName(word) {
 
 // git options that come before the subcommand and take the next word (https://git-scm.com/docs/git)
 const GIT_GLOBAL_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
+// git options that choose the repo or work tree (git -C <dir>, --git-dir, --work-tree)
+const REPO_ARG = /^(?:-C|--git-dir|--work-tree)(?:=|$)/;
 
 /**
- * { sub, args, configs, configEnvs } for a git command, or null. configs: the -c values
- * (`name=value`); configEnvs: the --config-env values (`name=ENVVAR`, whose value isn't known here).
+ * { sub, args, configs, configEnvs, repo } for a git command, or null. configs: the -c values
+ * (`name=value`); configEnvs: the --config-env values (`name=ENVVAR`, whose value isn't known here);
+ * repo: the words that point git at a repo or work tree (`-C`, `dir`, `--git-dir=x`), in order.
  */
 export function gitCommand(argv) {
   if (!argv.length || commandName(argv[0]) !== 'git') return null;
   const configs = [];
   const configEnvs = [];
+  const repo = [];
   let i = 1;
   while (i < argv.length && argv[i].startsWith('-')) {
     const a = argv[i];
     if (GIT_GLOBAL_ARG.has(a)) {
       if (a === '-c') configs.push(argv[i + 1] ?? '');
       if (a === '--config-env') configEnvs.push(argv[i + 1] ?? '');
+      if (REPO_ARG.test(a)) repo.push(a, argv[i + 1] ?? '');
       i += 2;
       continue;
     }
     if (a.startsWith('--config-env=')) configEnvs.push(a.slice(13));
+    if (REPO_ARG.test(a)) repo.push(a);
     i += 1;
   }
   if (i >= argv.length) return null;
-  return { sub: argv[i], args: argv.slice(i + 1), configs, configEnvs };
+  return { sub: argv[i], args: argv.slice(i + 1), configs, configEnvs, repo };
 }
 
 /**
@@ -520,6 +529,31 @@ function flockFile(a) {
   return skipOptions(a, 1, 'wE', ['timeout', 'wait', 'conflict-exit-code']);
 }
 
+// Was a user named among su's or runuser's own words (before `--`)? Their options that take a
+// value: -c, -g, -G, -s, -w, -u (util-linux su(1), runuser(1)) and the long forms in `long` plus
+// --group, --supp-group, --shell, --whitelist-environment, --user.
+const SU_LONG_ARG = ['--group', '--supp-group', '--shell', '--whitelist-environment', '--user'];
+function userBefore(words, long) {
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    if (w.startsWith('--')) {
+      if (!w.includes('=') && (long.includes(w) || SU_LONG_ARG.includes(w))) k += 1;
+      continue;
+    }
+    if (w.length > 1 && w[0] === '-') {
+      for (let n = 1; n < w.length; n++) {
+        if ('cgGswu'.includes(w[n])) {
+          if (n === w.length - 1) k += 1;
+          break;
+        }
+      }
+      continue;
+    }
+    if (w !== '-') return true;
+  }
+  return false;
+}
+
 // Commands that run a shell script given as one of their arguments (sh -c semantics): the scripts,
 // or null when this form doesn't run one. Every -c is read: su, runuser and script run the last
 // one given (getopt), and reading all of them fails closed. A short option takes the rest of its
@@ -559,15 +593,13 @@ function optionValues(a, short, long, { afterDashes = false } = {}) {
     }
   }
   if (afterDashes && letter && i < a.length) {
-    // su [opts] -- [user] -c 'script': skip the user, then read the shell's own options
+    // su [opts] [user] -- [user] <shell args>: the words after `--` (and the user, if it wasn't
+    // given before `--`) go to the user's shell, read like `bash <shell args>`: its options
+    // (`-o errexit`, `--norc`, `--rcfile f`, `-ex`) are skipped, and with -c the next word is the script
     let j = i + 1;
-    if (j < a.length && !a[j].startsWith('-')) j += 1;
-    for (; j < a.length && /^-[a-zA-Z]+$/.test(a[j]); j++) {
-      if (a[j].includes(letter)) {
-        out.push(a[j + 1] ?? '');
-        break;
-      }
-    }
+    if (!userBefore(a.slice(1, i), long) && j < a.length && !a[j].startsWith('-')) j += 1;
+    const inv = shellInvocation(['sh', ...a.slice(j)]);
+    if (inv.script !== undefined) out.push(inv.script);
   }
   return out.length ? out : null;
 }
@@ -695,10 +727,14 @@ function resolveInto(cmd, depth, out, state) {
     }
     resolveInto({ argv, heredocs: [] }, depth + 1, out, state);
   };
+  // 'cond' when an if/elif/while/until keyword was read off this command (zsh's `if cond { … }`),
+  // 'repeat' for zsh's `repeat N`
+  let keyword = null;
   for (let guard = 0; guard < MAX_WRAPPERS; guard++) {
     let k = 0;
     while (k < a.length) {
       if (LOOPS.has(a[k]) || a[k] === 'function') reorderHit = true;
+      if (ZSH_CONDITION.has(a[k]) && !keyword) keyword = 'cond';
       if (ASSIGNMENT.test(a[k])) env.push(a[k]);
       else if (a[k] === 'function' && k + 1 < a.length) k += 1; // `function f { ...; }`: skip the name too
       else if (!RESERVED.has(a[k])) break;
@@ -711,6 +747,36 @@ function resolveInto(cmd, depth, out, state) {
       return;
     }
     const name = commandName(a[0]);
+    // zsh `repeat N cmd` and `repeat N { … }` (a loop: the body runs N times)
+    if (name === 'repeat' && a.length > 2) {
+      reorderHit = true;
+      keyword = 'repeat';
+      a = a.slice(2);
+      continue;
+    }
+    // zsh's short forms put the body in braces with no `then`/`do`: `if cond { … } elif cond { … }
+    // else { … }`, `while cond { … }`, `repeat N { … }`, `{ … } always { … }`
+    // (https://zsh.sourceforge.io/Doc/Release/Shell-Grammar.html#Alternate-Forms-For-Complex-Commands).
+    // The condition and each body are read as commands of their own. After if/while, bash reads
+    // the same words as one command (`if git commit { --no-verify; then`), so that is read too.
+    if ((keyword || a.includes('always')) && a.some((w) => ZSH_SPLIT.has(w))) {
+      if (depth >= MAX_DEPTH) {
+        limitHit = true;
+        return;
+      }
+      let seg = [];
+      const flush = () => {
+        if (seg.length && !(seg.length === 1 && seg[0] === 'always')) resolveInto({ argv: [...env, ...seg], heredocs: cmd.heredocs }, depth + 1, out, state);
+        seg = [];
+      };
+      for (const w of a) {
+        if (ZSH_SPLIT.has(w)) flush();
+        else seg.push(w);
+      }
+      flush();
+      if (keyword !== 'cond') return;
+      keyword = null;
+    }
     if (name === 'export' || name === 'declare' || name === 'typeset') for (const w of a.slice(1)) if (ASSIGNMENT.test(w)) state.env.push(w);
     const scripts = Object.hasOwn(SCRIPT_RUNNERS, name) ? SCRIPT_RUNNERS[name](a) : null;
     if (scripts != null) {

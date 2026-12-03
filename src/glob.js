@@ -1,5 +1,74 @@
 // Small glob matcher. Node 18 has no built-in one (path.matchesGlob arrived in 22).
-// Supports **, *, ?, {a,b} and [abc]. Paths are matched with forward slashes.
+// Supports **, *, ?, {a,b} and bracket expressions ([abc], [!a-z], [[:alpha:]]). Paths are matched
+// with forward slashes.
+
+// POSIX character classes in a bracket expression, as JS class contents (the C locale's members;
+// https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap07.html#tag_07_03_01).
+const CLASSES = {
+  alpha: 'A-Za-z',
+  digit: '0-9',
+  alnum: 'A-Za-z0-9',
+  upper: 'A-Z',
+  lower: 'a-z',
+  xdigit: '0-9A-Fa-f',
+  space: ' \\t\\n\\r\\f\\v',
+  blank: ' \\t',
+  punct: '!-\\/:-@\\[-`{-~',
+  print: ' -~',
+  graph: '!-~',
+  cntrl: '\\x00-\\x1f\\x7f',
+  word: 'A-Za-z0-9_',
+};
+const classChar = (c) => c.replace(/[\\\]\[^-]/g, '\\$&');
+
+/**
+ * The bracket expression that starts at s[i] ("["), read as the shell and fnmatch read it
+ * (https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_14_01): a leading
+ * ! or ^ negates it, a ] right after [ or [! is a member, and [:name:], [=c=] and [.c.] are single
+ * members (so `[[:punct:]]` is one class, not `[[:punct:]` and a literal `]`). Returns
+ * { negated, body, end } where body is the JS class contents and end the index of the closing ],
+ * or null when there is no closing ] (the [ is then a literal character). `unknown` is set when it
+ * holds a class or collating name this reader doesn't know; the caller decides what that means.
+ */
+export function bracketExpr(s, i) {
+  let j = i + 1;
+  let negated = false;
+  if (s[j] === '!' || s[j] === '^') {
+    negated = true;
+    j += 1;
+  }
+  let body = '';
+  let unknown = false;
+  let first = true;
+  while (j < s.length) {
+    const c = s[j];
+    if (c === ']' && !first) return { negated, body, end: j, unknown };
+    first = false;
+    if (c === '[' && (s[j + 1] === ':' || s[j + 1] === '=' || s[j + 1] === '.')) {
+      const kind = s[j + 1];
+      const close = s.indexOf(kind + ']', j + 2);
+      if (close !== -1) {
+        const name = s.slice(j + 2, close);
+        if (kind === ':') {
+          if (Object.hasOwn(CLASSES, name)) body += CLASSES[name];
+          else unknown = true;
+        } else if ([...name].length === 1) body += classChar(name);
+        else unknown = true;
+        j = close + 2;
+        continue;
+      }
+    }
+    if (c === '\\' && j + 1 < s.length) {
+      body += classChar(s[j + 1]);
+      j += 2;
+      continue;
+    }
+    // a range a-z keeps its -; any other character is literal
+    body += c === '-' && body && s[j + 1] !== ']' ? '-' : classChar(c);
+    j += 1;
+  }
+  return null;
+}
 
 const cache = new Map();
 
@@ -40,13 +109,15 @@ export function globToRegExp(glob, { nocase = false } = {}) {
       re += '|';
       i += 1;
     } else if (c === '[') {
-      const end = glob.indexOf(']', i);
-      if (end === -1) {
+      const b = bracketExpr(glob, i);
+      if (!b) {
         re += '\\[';
         i += 1;
       } else {
-        re += glob.slice(i, end + 1);
-        i = end + 1;
+        // never matches "/"; a class it doesn't know matches any one character (a protected path
+        // is matched by more, not fewer)
+        re += b.unknown ? '[^/]' : b.negated ? `[^/${b.body}]` : `(?!/)[${b.body}]`;
+        i = b.end + 1;
       }
     } else {
       re += c.replace(/[.+^$()|\\]/g, '\\$&');

@@ -238,22 +238,50 @@ export function commitBefore(root, ts) {
  * The folder git runs this repo's hooks from, and the top of its work tree, as absolute paths:
  * { top, hooks }, or null (not a repo, git missing or older than 2.31). `--git-path hooks` reads
  * the configured core.hooksPath (else <git dir>/hooks, shared by worktrees). Config passed in the
- * environment (GIT_CONFIG_*) is left out, so this is the repo's own setting.
+ * environment (GIT_CONFIG_*) is left out, so this is the repo's own setting. repoArgs: git's own
+ * options that point it at another repo or work tree (`-C dir`, `--git-dir=x`, `--work-tree=y`),
+ * read from `cwd` as git reads them. core.fsmonitor is switched off, so looking can't run a program.
  */
-export function gitHooksFolder(cwd) {
+export function gitHooksFolder(cwd, repoArgs = [], timeout = 5000) {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^GIT_CONFIG/.test(k)) delete env[k];
   try {
-    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-path', 'hooks'], {
+    const out = execFileSync('git', ['-c', 'core.fsmonitor=false', ...repoArgs, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-path', 'hooks'], {
       cwd,
       env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5000,
+      timeout,
     });
     const [top, hooks] = out.split(/\r?\n/);
     return top && hooks ? { top, hooks } : null;
   } catch {
     return null;
   }
+}
+
+/** Most git lookups for other repos (`git -C <dir>`) one check makes; past it they count as unknown. */
+export const MAX_HOOKS_LOOKUPS = 8;
+/**
+ * gitHooksFolder for the repo a git command points at (`git -C src`, `--work-tree=.`), cached by
+ * folder and options. At most MAX_HOOKS_LOOKUPS distinct lookups, all of them together within
+ * `budgetMs`, so a command with many `git -C` can't hold the hook up; past either, null (unknown).
+ */
+export function hooksFolderLookup({ max = MAX_HOOKS_LOOKUPS, budgetMs = 5000 } = {}) {
+  const memo = new Map();
+  let used = 0;
+  let spent = 0;
+  return (cwd, repoArgs = []) => {
+    const key = JSON.stringify([cwd, repoArgs]);
+    if (memo.has(key)) return memo.get(key);
+    let out = null;
+    if (used < max && spent < budgetMs) {
+      used += 1;
+      const t0 = Date.now();
+      out = gitHooksFolder(cwd, repoArgs, Math.max(1, budgetMs - spent));
+      spent += Date.now() - t0;
+    }
+    memo.set(key, out);
+    return out;
+  };
 }

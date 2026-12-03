@@ -11,6 +11,11 @@
 
 import { posix } from 'node:path';
 import { commandsIn, commandName, gitCommand } from './shell.js';
+import { readdirSync } from 'node:fs';
+import { bracketExpr, globToRegExp } from './glob.js';
+
+// Most paths one rm target's globs may reach before it counts as outside (it can't tell).
+const MAX_GLOB_PATHS = 10000;
 
 export { gitCommand };
 
@@ -86,17 +91,32 @@ function resetHard(argv) {
 // - when the repo's hooks folder is known (ctx.hooksFolder(): `git rev-parse --git-path hooks`,
 //   which reads the configured core.hooksPath, else .git/hooks), any other folder is off, even an
 //   existing one in the repo (`.`, `src`, `.git`): git finds no hooks there;
-// - when it isn't (no git, `git -C <other repo>`, after a cd), only the usual hook folders
-//   (.git/hooks, .husky, .husky/_, .githooks) count as on, and in the hook only if that folder
-//   exists under the repo root.
+// - for `git -C <dir>`, `--git-dir` or `--work-tree` (`where.repo`), the hooks folder of the repo
+//   they point at, asked from git the same way (ctx.hooksFolderAt). If that can't be asked (after a
+//   cd, a folder from a variable or a glob, no such repo, or past the lookup limit), off: the folder
+//   can't be checked (fails closed);
+// - with no repo context at all (no ctx.hooksFolder, or git can't say: not a repo, git missing),
+//   only the usual hook folders (.git/hooks, .husky, .husky/_, .githooks) count as on, and only if
+//   that folder exists under the repo root when the root is known.
 const KNOWN_HOOK_FOLDERS = new Set(['.git/hooks', '.husky', '.husky/_', '.githooks']);
 const slash = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '');
-function hooksOff(value, ctx = {}, elsewhere = false) {
+// a folder the shell would change before git sees it: a variable, $( ), ~, a glob or a {a,b} list
+const UNREADABLE_DIR = /[$`~*?[{]/;
+function hooksInfo(ctx, where) {
+  if (!where) return ctx.hooksFolder ? { info: ctx.hooksFolder() } : { info: null };
+  // no repo context (a plain check of a command): the usual names, as before
+  if (!ctx.hooksFolder) return { info: null };
+  if (where.moved || !ctx.hooksFolderAt || where.repo.some((w) => UNREADABLE_DIR.test(w))) return { unknown: true };
+  const info = ctx.hooksFolderAt(ctx.cwd || ctx.root, where.repo);
+  return info ? { info } : { unknown: true };
+}
+function hooksOff(value, ctx = {}, where = null) {
   const v = String(value).trim();
   if (v === '' || /^(?:\/|~|\$|`|[A-Za-z]:|nul$)/i.test(v) || v.includes('$')) return true;
   const n = posix.normalize(v.replace(/\\/g, '/')).replace(/\/+$/, '');
   if (n === '..' || n.startsWith('../')) return true;
-  const info = !elsewhere && ctx.hooksFolder ? ctx.hooksFolder() : null;
+  const { info, unknown } = hooksInfo(ctx, where);
+  if (unknown) return true;
   if (info) {
     const want = slash(info.hooks);
     const got = slash(posix.join(slash(info.top), n));
@@ -105,16 +125,14 @@ function hooksOff(value, ctx = {}, elsewhere = false) {
     return true;
   }
   if (!KNOWN_HOOK_FOLDERS.has(n)) return true;
-  if (!elsewhere && ctx.exists && ctx.root) return !ctx.exists(posix.join(slash(ctx.root), n));
+  if (!where && ctx.exists && ctx.root) return !ctx.exists(posix.join(slash(ctx.root), n));
   return false;
 }
 const HOOKS_PATH = /^\s*core\.hookspath(?:=(.*))?$/is;
-function hooksPathConfig(c, ctx, elsewhere) {
+function hooksPathConfig(c, ctx, where) {
   const m = String(c).match(HOOKS_PATH);
-  return m ? hooksOff(m[1] ?? '', ctx, elsewhere) : false;
+  return m ? hooksOff(m[1] ?? '', ctx, where) : false;
 }
-// git options that point it at another repo: the hooks folder of this one doesn't apply
-const OTHER_REPO = /^(?:-C|--git-dir|--work-tree)(?:=|$)/;
 
 // Environment variables that make a hook manager skip its hooks:
 //   husky      HUSKY=0 (v9, https://typicode.github.io/husky/how-to.html), HUSKY_SKIP_HOOKS=1 (v4)
@@ -125,9 +143,9 @@ const HOOK_RUNNING = new Set(['commit', 'push', 'merge', 'rebase', 'am', 'cherry
 // Results for the assignments a whole line shares (`export A=1; ...`), so a line with many of them
 // and many git commands is read once, not once per command.
 const sharedEnvResults = new WeakMap();
-function envSkipsHooks(env, ctx, elsewhere) {
+function envSkipsHooks(env, ctx, where) {
   const memo = env && env.shared ? sharedEnvResults.get(env) : null;
-  const key = `${elsewhere}`;
+  const key = where ? JSON.stringify([where.moved, where.repo]) : '';
   if (memo && memo.ctx === ctx && key in memo.r) return memo.r[key];
   const vars = {};
   for (const e of env || []) {
@@ -143,7 +161,7 @@ function envSkipsHooks(env, ctx, elsewhere) {
   else {
     for (const [k, v] of Object.entries(vars)) {
       const n = k.match(/^GIT_CONFIG_KEY_(\d+)$/);
-      if (n && /^core\.hookspath$/i.test(v) && hooksOff(vars[`GIT_CONFIG_VALUE_${n[1]}`] ?? '', ctx, elsewhere)) {
+      if (n && /^core\.hookspath$/i.test(v) && hooksOff(vars[`GIT_CONFIG_VALUE_${n[1]}`] ?? '', ctx, where)) {
         off = true;
         break;
       }
@@ -161,16 +179,16 @@ function skipHooks(argv, ban, ctx = {}) {
   const g = gitCommand(argv);
   if (!g) return false;
   // after a cd, or with git -C / --git-dir / --work-tree, the repo may not be the one the hook knows
-  const elsewhere = !!argv.cwdMoved || argv.slice(1, argv.length - g.args.length - 1).some((w) => OTHER_REPO.test(w));
-  if (g.configs.some((c) => hooksPathConfig(c, ctx, elsewhere))) return true;
+  const where = argv.cwdMoved || g.repo.length ? { moved: !!argv.cwdMoved, repo: g.repo } : null;
+  if (g.configs.some((c) => hooksPathConfig(c, ctx, where))) return true;
   // --config-env core.hooksPath=VAR: the path is in a variable rulecop can't read, so it fails closed
   if (g.configEnvs.some((c) => /^\s*core\.hookspath=/i.test(c))) return true;
-  if (HOOK_RUNNING.has(g.sub) && envSkipsHooks(argv.env, ctx, elsewhere)) return true;
+  if (HOOK_RUNNING.has(g.sub) && envSkipsHooks(argv.env, ctx, where)) return true;
   if (g.sub === 'config') {
     // git config [--local|--global] core.hooksPath /dev/null
     const pos = scanArgs(g.args, { shortArg: 'f', longArg: ['file', 'blob', 'type', 'default', 'comment'] }).positionals;
     const k = pos.findIndex((p) => /^core\.hookspath$/i.test(p));
-    if (k !== -1 && pos[k + 1] !== undefined && hooksOff(pos[k + 1], ctx, elsewhere)) return true;
+    if (k !== -1 && pos[k + 1] !== undefined && hooksOff(pos[k + 1], ctx, where)) return true;
   }
   const commit = g.sub === 'commit';
   const s = scanArgs(g.args, commit ? { shortArg: 'mFCct', shortOptional: 'Su', longArg: ['message', 'file', 'reuse-message', 'reedit-message', 'fixup', 'squash', 'author', 'date', 'template', 'cleanup', 'trailer', 'pathspec-from-file'] } : {});
@@ -179,8 +197,10 @@ function skipHooks(argv, ban, ctx = {}) {
 
 // Can this path component, as a glob, match `.` or `..`? Only a component that starts with a
 // literal `.` can (POSIX: `*`, `?` and brackets never match a leading dot; dash and bash require
-// the literal dot), so `tmp/*` and `tmp/.cache*` are fine and `.?`, `.*`, `..*`, `.[.]` are not.
-// Extglob groups (`@(..)`, `!(x)`) are treated as able to match them.
+// the literal dot), so `tmp/*` and `tmp/.cache*` are fine and `.?`, `.*`, `..*`, `.[.]`,
+// `.[[:punct:]]` and `.[[=.=]]` are not. Brackets are read by glob.js's bracketExpr, the same reader
+// the path globs use; one with a class name it doesn't know counts as able to match `.`. Extglob
+// groups (`@(..)`, `!(x)`) are treated as able to match them.
 function globCanMatchDots(part) {
   if (/[@!+*?]\(/.test(part)) return true;
   if (!part.startsWith('.') || !/[*?[]/.test(part)) return false;
@@ -197,19 +217,18 @@ function globCanMatchDots(part) {
       continue;
     }
     if (c === '[') {
-      // a bracket expression; a ] right after [ or [! is a member, not the end
-      let j = i + 1;
-      if (rest[j] === '!' || rest[j] === '^') j += 1;
-      if (rest[j] === ']') j += 1;
-      const end = rest.indexOf(']', j);
-      if (end !== -1) {
-        let body = rest.slice(i + 1, end);
-        const neg = body[0] === '!' || body[0] === '^';
-        if (neg) body = body.slice(1);
-        re += `[${neg ? '^' : ''}${body.replace(/[\\\][^]/g, '\\$&')}]`;
-        i = end;
+      const b = bracketExpr(rest, i);
+      if (b) {
+        if (b.unknown) return true;
+        re += b.negated ? `[^${b.body}]` : b.body ? `[${b.body}]` : '(?!)';
+        i = b.end;
         continue;
       }
+    }
+    if (c === '\\' && i + 1 < rest.length) {
+      i += 1;
+      re += rest[i].replace(/[.+*?^${}()|[\]\\/]/g, '\\$&');
+      continue;
     }
     re += c.replace(/[.+*?^${}()|[\]\\/]/g, '\\$&');
   }
@@ -255,11 +274,55 @@ function insideReader(dirs, ctx = {}) {
     return inside(rel) ? posix.normalize(rel) : null;
   };
   // with symlinks followed (only in the hook, where ctx.realpath is given)
-  const followed = (rel) => {
-    if (!ctx.realpath || !root) return true;
+  const realInside = (abs) => {
     if (realRoot === undefined) realRoot = slashes(ctx.realpath(root)).replace(/\/+$/, '');
-    const real = slashes(ctx.realpath(posix.join(root, rel)));
+    const real = slashes(ctx.realpath(abs));
     return inside(real.startsWith(realRoot + '/') ? real.slice(realRoot.length + 1) : posix.relative(realRoot, real));
+  };
+  const followed = (rel, raw = rel) => {
+    if (!ctx.realpath || !root) return true;
+    const parts = slashes(raw).split('/');
+    // a `..` after a symlink goes up from where the link points (the kernel's order), and a glob
+    // before the last part can reach a symlink: walk the path the way the kernel and the shell would
+    if (parts.some((c, i) => c === '..' || (i < parts.length - 1 && /[*?[]/.test(c)))) {
+      const ends = physicalPaths(raw.startsWith('/') ? '/' : posix.join(root, base || ''), parts);
+      return ends !== null && ends.every(realInside);
+    }
+    return realInside(posix.join(root, rel));
+  };
+  // The paths `parts` reaches from `start`, one part at a time: `..` goes up from the real folder
+  // (symlinks followed first), and a glob part is matched against the folder's entries, as the
+  // shell expands it (a glob that matches nothing stays as written). null past MAX_GLOB_PATHS
+  // paths or when a folder can't be listed: it can't tell, so the target counts as outside.
+  const physicalPaths = (start, parts) => {
+    const readdir = ctx.readdir || readdirSync;
+    let curs = [start];
+    for (let i = 0; i < parts.length; i++) {
+      const c = parts[i];
+      if (c === '' || c === '.') continue;
+      const next = [];
+      for (const cur of curs) {
+        if (c === '..') next.push(posix.dirname(slashes(ctx.realpath(cur))));
+        else if (/[*?[]/.test(c) && i < parts.length - 1) {
+          const dir = slashes(ctx.realpath(cur));
+          let names;
+          try {
+            names = readdir(dir);
+          } catch (err) {
+            // nothing there (or not a folder): the shell keeps the word as written
+            if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) names = [];
+            else return null;
+          }
+          const re = globToRegExp(c);
+          const hits = names.filter((n) => re.test(n));
+          if (!hits.length) next.push(posix.join(cur, c));
+          for (const n of hits) next.push(posix.join(dir, n));
+        } else next.push(posix.join(cur, c));
+        if (next.length > MAX_GLOB_PATHS) return null;
+      }
+      curs = next;
+    }
+    return curs;
   };
   return { asWritten, followed };
 }
@@ -277,13 +340,15 @@ function rmRf(argv, { outside = [] } = {}, ctx = {}) {
   const read = insideReader(outside, argv.cwdMoved ? { ...ctx, cwdMoved: true } : ctx);
   // each distinct target once, read as written first (no file system), so a target outside stops
   // it before any symlink is resolved; then, in the hook, with symlinks followed
-  const rels = [];
+  // (a target with `..` or a glob before its last part is walked as written, so it is kept by itself)
+  const rels = new Map();
   for (const p of new Set(s.positionals)) {
     const rel = read.asWritten(p);
     if (rel === null) return true;
-    rels.push(rel);
+    const walk = p.replace(/\\/g, '/').split('/').some((c, i, a) => c === '..' || (i < a.length - 1 && /[*?[]/.test(c)));
+    rels.set(walk ? `\0${p}` : rel, [rel, walk ? p : rel]);
   }
-  return [...new Set(rels)].some((rel) => !read.followed(rel));
+  return [...rels.values()].some(([rel, raw]) => !read.followed(rel, raw));
 }
 
 export const BUILTINS = {
@@ -305,7 +370,7 @@ export const BUILTINS = {
   'skip-hooks': {
     test: skipHooks,
     label: '--no-verify',
-    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath other than the folder the repo runs its hooks from, or set from a variable (git -c core.hooksPath=/dev/null, git config core.hooksPath ../x, git --config-env core.hooksPath=VAR), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
+    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath other than the folder the repo runs its hooks from (with git -C, the repo it points at; after a cd, any core.hooksPath), or set from a variable (git -c core.hooksPath=/dev/null, git config core.hooksPath ../x, git --config-env core.hooksPath=VAR), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
   },
 };
 
@@ -340,5 +405,5 @@ export function builtinFor(code) {
 }
 
 export function describeBans(bans) {
-  return bans.map((b) => BUILTINS[b.name].describe + (b.outside && b.outside.length ? `, unless every target is under ${b.outside.join(' or ')} (a target it can't read, such as one with a variable or a glob that can reach .., counts as outside, and so does every relative target after a cd)` : '')).join('; and ');
+  return bans.map((b) => BUILTINS[b.name].describe + (b.outside && b.outside.length ? `, unless every target is under ${b.outside.join(' or ')} (a target it can't read, such as one with a variable or a glob that can reach .., counts as outside, and so does every relative target after a cd; in the hook, symlinks are followed, also through a glob or before a ..)` : '')).join('; and ');
 }

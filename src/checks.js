@@ -1,6 +1,6 @@
 import { relative, isAbsolute } from 'node:path';
 import { matchesAny, normalizePath } from './glob.js';
-import { readWorkingFile, readBaseFile, commitBefore, gitHooksFolder } from './git.js';
+import { readWorkingFile, readBaseFile, commitBefore, gitHooksFolder, hooksFolderLookup } from './git.js';
 import { commitMessagesFromCommand } from './shell.js';
 import { timedTest } from './regex-safety.js';
 import { builtinViolation } from './bans.js';
@@ -151,9 +151,9 @@ function requirePattern(rule, ctx) {
  * a regex runs on the text with line continuations joined, as the shell would. With `timed`, the
  * regex runs with a time limit and null means it ran out of time.
  */
-export function commandMatches(check, command, { timed = false, deadline, root, cwd, realpath, exists, hooksFolder } = {}) {
+export function commandMatches(check, command, { timed = false, deadline, root, cwd, realpath, exists, hooksFolder, hooksFolderAt } = {}) {
   const text = String(command ?? '');
-  if (check.bans && builtinViolation(check.bans, text, { root, cwd, realpath, exists, hooksFolder })) return true;
+  if (check.bans && builtinViolation(check.bans, text, { root, cwd, realpath, exists, hooksFolder, hooksFolderAt })) return true;
   if (!check.regex) return false;
   const joined = text.replace(/\\\r?\n/g, '');
   if (timed) return timedTest(check.regex, joined, 250, { deadline });
@@ -168,9 +168,11 @@ function forbidCommand(rule, ctx) {
   // the folder git runs this repo's hooks from, for skip-hooks (looked up once, only if needed)
   let hooks;
   const hooksFolder = ctx.root ? () => (hooks === undefined ? (hooks = gitHooksFolder(ctx.root)) : hooks) : undefined;
+  // and of the repo a `git -C <dir>` points at, looked up only for a git command that sets core.hooksPath
+  const hooksFolderAt = ctx.root ? hooksFolderLookup() : undefined;
   for (const ev of ctx.transcript.events) {
     if (ev.kind !== 'command') continue;
-    if (!commandMatches(rule.check, ev.command, { root: ctx.root, cwd: ev.cwd, hooksFolder })) continue;
+    if (!commandMatches(rule.check, ev.command, { root: ctx.root, cwd: ev.cwd, hooksFolder, hooksFolderAt })) continue;
     if (notExecuted(ev)) {
       if (blockedByRulecop(ev)) blocked += 1;
       continue;
@@ -402,11 +404,11 @@ export function enforcedByHooks(rule) {
  * stop at `deadline`); a rule that runs out of time is passed to onSlow, and the caller decides
  * (the PreToolUse hook blocks: a confirmed rule it couldn't check fails closed).
  */
-export function commandViolations(config, command, { onSlow, deadline, root, cwd, realpath, exists, hooksFolder } = {}) {
+export function commandViolations(config, command, { onSlow, deadline, root, cwd, realpath, exists, hooksFolder, hooksFolderAt } = {}) {
   const out = [];
   for (const rule of config.rules) {
     if (!enforcedByHooks(rule) || rule.check.type !== 'forbid_command') continue;
-    const hit = commandMatches(rule.check, command, { timed: true, deadline, root, cwd, realpath, exists, hooksFolder });
+    const hit = commandMatches(rule.check, command, { timed: true, deadline, root, cwd, realpath, exists, hooksFolder, hooksFolderAt });
     if (hit === null && onSlow) onSlow(rule);
     if (hit) out.push(rule);
   }
