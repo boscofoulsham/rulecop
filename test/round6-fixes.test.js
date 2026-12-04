@@ -176,8 +176,9 @@ test('edit-path checks: a huge patch runs inside the hook time limit and is deni
   const decide = (p, limitMs) => preToolDecision(cfg, { tool_name: 'apply_patch', tool_input: { command: p + '*** End Patch\n' }, cwd: root }, root, { limitMs, onLimit: (w) => notes.push(w) });
   assert.equal(decide(patch, 60000), null);
   const r = decide(patch, 20);
-  assert.match(r, /checking the files it changes took more than 1 second/);
-  assert.match(r, /Split the change into smaller ones/);
+  // which phase hits the limit first depends on the machine; either way the call is denied with a split hint
+  assert.match(r, /checking (the files it changes|the tool call) took more than 1 second/);
+  assert.match(r, /Split (the change|it) into smaller/);
   assert.equal(notes.length, 1);
   // and a protected path is still caught inside the limit
   assert.match(decide(patch + '*** Add File: prisma/migrations/001.sql\n+x\n', 60000), /mig:/);
