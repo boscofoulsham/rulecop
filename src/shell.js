@@ -730,16 +730,20 @@ function resolveInto(cmd, depth, out, state) {
   // 'cond' when an if/elif/while/until keyword was read off this command (zsh's `if cond { … }`),
   // 'repeat' for zsh's `repeat N`
   let keyword = null;
+  // a `{` or `}` was read where a command starts: only then can zsh's `always` follow a `}`
+  let braced = false;
   for (let guard = 0; guard < MAX_WRAPPERS; guard++) {
     let k = 0;
     while (k < a.length) {
       if (LOOPS.has(a[k]) || a[k] === 'function') reorderHit = true;
       if (ZSH_CONDITION.has(a[k]) && !keyword) keyword = 'cond';
+      if (a[k] === '{' || a[k] === '}') braced = true;
       if (ASSIGNMENT.test(a[k])) env.push(a[k]);
       else if (a[k] === 'function' && k + 1 < a.length) k += 1; // `function f { ...; }`: skip the name too
       else if (!RESERVED.has(a[k])) break;
       k += 1;
     }
+    const afterClose = k > 0 && a[k - 1] === '}';
     a = a.slice(k);
     if (!a.length) {
       // `HUSKY=0` on its own line sets it for the commands after it
@@ -759,7 +763,13 @@ function resolveInto(cmd, depth, out, state) {
     // (https://zsh.sourceforge.io/Doc/Release/Shell-Grammar.html#Alternate-Forms-For-Complex-Commands).
     // The condition and each body are read as commands of their own. After if/while, bash reads
     // the same words as one command (`if git commit { --no-verify; then`), so that is read too.
-    if ((keyword || a.includes('always')) && a.some((w) => ZSH_SPLIT.has(w))) {
+    // `always` is a keyword only straight after the `}` of a `{ … }` list that starts where a command
+    // does (zsh 5.9: `echo } always { … }` and `repeat 1 { a } always { b }` are parse errors);
+    // anywhere else it is a plain word, as in `git push origin always --force`. And `repeat N` splits
+    // only a `{ … }` body: in `repeat 2 git push origin then --force`, `then` is an argument.
+    const isAlways = (w, i) => w === 'always' && (i > 0 ? a[i - 1] === '}' : afterClose);
+    const cond = keyword === 'cond' && a.some((w) => ZSH_SPLIT.has(w));
+    if (cond || (braced && (keyword === 'repeat' || a.some(isAlways)))) {
       if (depth >= MAX_DEPTH) {
         limitHit = true;
         return;
@@ -769,12 +779,12 @@ function resolveInto(cmd, depth, out, state) {
         if (seg.length && !(seg.length === 1 && seg[0] === 'always')) resolveInto({ argv: [...env, ...seg], heredocs: cmd.heredocs }, depth + 1, out, state);
         seg = [];
       };
-      for (const w of a) {
-        if (ZSH_SPLIT.has(w)) flush();
+      a.forEach((w, i) => {
+        if (cond ? ZSH_SPLIT.has(w) : w === '{' || w === '}' || isAlways(w, i)) flush();
         else seg.push(w);
-      }
+      });
       flush();
-      if (keyword !== 'cond') return;
+      if (!cond) return;
       keyword = null;
     }
     if (name === 'export' || name === 'declare' || name === 'typeset') for (const w of a.slice(1)) if (ASSIGNMENT.test(w)) state.env.push(w);

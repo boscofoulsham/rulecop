@@ -86,7 +86,7 @@ test('round7 R7-L1: `outside: tmp/` allows `tmp/.[^.]/src`, which dash expands t
 
 // ---- R7-L2: the zsh splitter drops arguments named always / then / done ... ------------------------
 
-test('round7 R7-L2: a plain argument named `always` (or `then` after repeat) splits the command', { todo: 'R7-L2 in rulecop.review7.md' }, () => {
+test('round7 R7-L2: a plain argument named `always` (or `then` after repeat) splits the command', () => {
   const hit = (c) => builtinViolation([...ban('force-push'), ...ban('skip-hooks')], c);
   // git 2.43: `git commit always --no-verify` commits the file "always" without running pre-commit
   for (const c of ['git push origin always --force', 'git push always --force', 'git commit always --no-verify', 'repeat 2 git push origin then --force']) assert.ok(hit(c), c);
