@@ -2,6 +2,8 @@
 
 Checks an agent session and its git diff against the rules in your CLAUDE.md, AGENTS.md or GEMINI.md, and reports the rules the agent broke.
 
+**Want to try it?** Follow the [Quick start](#quick-start-about-5-minutes).
+
 **Read this before you rely on it.** `rulecop init` turns your rule file into checks by guessing, and the guesses are rough. On hand-labelled samples of real public rule files it checked **2–4% of real rules correctly**, and fewer than half of the checks it wrote were right ([numbers below](#how-much-of-a-real-claudemd-can-it-check)). Most rules ("keep changes focused") can't be checked mechanically at all. So `init` is a first draft: read `.rulecop.yml`, fix or delete what's wrong, and add the checks you care about. The optional blocking hooks enforce only the rules you have read and confirmed with `rulecop confirm`.
 
 ## The problem
@@ -76,21 +78,93 @@ Not checked automatically (8), see .rulecop.yml:
 
 The agent added a `console.log`, then edited a file after its last test run and said it was done. Exit code 1.
 
-## Quickstart
+## Quick start (about 5 minutes)
 
-Needs Node 22+ and git. In your repo:
+You need [Node.js](https://nodejs.org/) 22 or newer, [git](https://git-scm.com/downloads), and a terminal. No API key and no Claude Code account are needed. The steps below run rulecop on a small demo project with a saved agent session, so nothing here touches your own code.
 
-```sh
-npx rulecop init     # reads CLAUDE.md / AGENTS.md / GEMINI.md, writes .rulecop.yml (and nothing else)
-```
-
-Open `.rulecop.yml` and read every check. Delete the wrong ones, fix the close ones, add your own (the format is [below](#what-it-checks)). Then, after an agent session:
+### 1. Get the code
 
 ```sh
-npx rulecop check    # checks the diff + the newest session for this repo; exit 1 if a rule failed
+git clone https://github.com/boscofoulsham/rulecop.git
+cd rulecop
+npm install
 ```
 
-That's all you need for a report. Blocking the agent while it works is a separate, opt-in step.
+### 2. Build the demo project
+
+This makes a throwaway repo and a saved Claude Code session in a temporary folder. Your real `~/.claude` is not touched.
+
+```sh
+export RULECOP_SRC="$PWD"
+DEMO="$(mktemp -d)"
+node scripts/make-demo.js "$DEMO/invoice-api" --home "$DEMO"
+```
+
+It prints the paths it made. Then step into the demo and point `HOME` at it for this terminal only, so rulecop finds the saved session:
+
+```sh
+cd "$DEMO/invoice-api"
+export HOME="$DEMO"
+alias rulecop="node $RULECOP_SRC/bin/rulecop.js"
+```
+
+### 3. Turn the rules into checks
+
+The demo repo has a `CLAUDE.md` and an `AGENTS.md`.
+
+```sh
+rulecop init
+```
+
+You should see `wrote .rulecop.yml: 14 checks, 8 manual`. Open `.rulecop.yml` to see what it wrote. `init` makes guesses, so on a real project you read every check.
+
+### 4. Try it: check what the agent did
+
+```sh
+rulecop check
+```
+
+You should see something like this (the first lines of the report):
+
+```text
+FAIL     no-console-log                   No `console.log` in src/. Use the logger in `src/lib/logger…  (CLAUDE.md:20)
+      src/routes/invoices.ts:23  console.log('rendering pdf for', invoice.id);
+FAIL     run-test                         Always run `npm test` before saying a task is done.  (CLAUDE.md:27)
+      last edit: src/lib/pdf.ts (Edit at 14:02:47)  `npm test` was not run after it
+...
+2 failed, 10 passed, 2 partly checked, 8 manual
+```
+
+The agent added a `console.log` and edited a file after its last test run. Exit code is 1 when a rule failed, 0 when none did. To see what the hooks would block, run `rulecop confirm`. It changes nothing.
+
+### 5. Use it on your own project
+
+In your repo, which needs a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`:
+
+```sh
+npx rulecop init     # writes .rulecop.yml and nothing else
+```
+
+Read `.rulecop.yml`, delete the wrong checks and fix the close ones. Then, after a Claude Code or Codex session in that repo:
+
+```sh
+npx rulecop check
+```
+
+With no session found, rules about commands are skipped and only the git diff is checked. Blocking the agent while it works is a separate, opt-in step: see [Optional: block the agent with hooks](#optional-block-the-agent-with-hooks).
+
+### If something goes wrong
+
+| What you see | Fix |
+|---|---|
+| Odd syntax errors, or npm warns about the Node version | Check `node -v`. It must be 22 or newer. Install it from [nodejs.org](https://nodejs.org/). |
+| `rulecop: command not found` | The `alias` only lasts for one terminal. Run the `alias` line from step 2 again, or use `node "$RULECOP_SRC/bin/rulecop.js" check`. |
+| `make-demo.js` says `… is not empty` | Use a fresh folder: run `DEMO="$(mktemp -d)"` again. |
+| `check` says `no agent session` and shows SKIP | `HOME` is not pointing at the demo. Run `export HOME="$DEMO"` in the same terminal. |
+| `no instruction files found` | Run `init` in a folder that has a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`. |
+| `no .rulecop.yml in …; run rulecop init first` (exit 2) | Run `rulecop init` in that folder first. |
+
+Running tests for the project itself is in [Development](#development).
 
 ## Optional: block the agent with hooks
 
