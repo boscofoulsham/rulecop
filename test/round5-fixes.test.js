@@ -214,10 +214,22 @@ test('R5-L5: a command over the size limit is denied with a short note, without 
 test('R5-L5: command checks that run past the time limit deny the call (they never let it through)', () => {
   const cfg = normalizeConfig({ rules: [{ id: 'no-wipe', rule: 'x', confirmed: true, check: { type: 'forbid_command', builtin: 'rm-rf', outside: 'tmp/' } }] });
   const cmd = 'rm -rf ' + Array.from({ length: 60000 }, (_, i) => `tmp/a${i}`).join(' ');
-  let note = null;
-  const reason = preToolDecision(cfg, { tool_name: 'Bash', tool_input: { command: cmd }, cwd: '/nonexistent' }, '/nonexistent', { limitMs: 5, onLimit: (w) => (note = w) });
-  assert.match(reason, /took more than 0 seconds|took more than/);
-  assert.match(note, /checking the command took more than/);
+  // Reading the call takes well under 1 ms here and the command checks about a second, but on a
+  // loaded machine (a CI runner) reading alone can pass a 5 ms limit, and the note then says
+  // "checking the tool call". So the limit doubles until it falls inside the command checks; every
+  // limit hit on the way must deny too.
+  const notes = [];
+  let hitCommand = false;
+  for (let limitMs = 5; limitMs <= 60000 && !hitCommand; limitMs *= 2) {
+    let note = null;
+    const reason = preToolDecision(cfg, { tool_name: 'Bash', tool_input: { command: cmd }, cwd: '/nonexistent' }, '/nonexistent', { limitMs, onLimit: (w) => (note = w) });
+    assert.ok(note, `limit ${limitMs} ms: the checks finished inside it, so the command checks were never past the limit (${JSON.stringify(notes)})`);
+    assert.match(reason, /rulecop blocked this because checking the (?:command|tool call) took more than \d+ seconds?/);
+    assert.match(reason, /Split it into smaller commands/);
+    notes.push(note);
+    hitCommand = /checking the command took more than/.test(note);
+  }
+  assert.ok(hitCommand, JSON.stringify(notes));
   // the same command with the normal limit is read and allowed
   assert.equal(preToolDecision(cfg, { tool_name: 'Bash', tool_input: { command: cmd }, cwd: '/nonexistent' }, '/nonexistent'), null);
 });
