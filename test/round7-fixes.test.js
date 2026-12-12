@@ -189,6 +189,9 @@ test('R7-L4: GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR in the environment make a 
   // git 2.43: `GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit` doesn't run .git/hooks/pre-commit
   const blocked = [
     'GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit -m x',
+    // bash's += appends to an unset variable, so this sets it too (git 2.43 skipped the hook)
+    'GIT_WORK_TREE+=src git -c core.hooksPath=.git/hooks commit -m x',
+    'export GIT_WORK_TREE+=src; git -c core.hooksPath=.git/hooks commit -m x',
     'export GIT_WORK_TREE=src; git -c core.hooksPath=.git/hooks commit -m x',
     'GIT_WORK_TREE=src; git -c core.hooksPath=.git/hooks commit -m x',
     'GIT_DIR=.git GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit -m x',

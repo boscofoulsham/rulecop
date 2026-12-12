@@ -709,15 +709,17 @@ function gitRuns(a) {
   return out;
 }
 
-function resolveInto(cmd, depth, out, state) {
+// baseEnv: the assignments in force for the command that runs this one (`HUSKY=0 bash -c '…'`,
+// `GIT_WORK_TREE=src eval '…'`, `X=1 find … -exec …`): the shell or runner passes them on
+function resolveInto(cmd, depth, out, state, baseEnv = []) {
   let a = cmd.argv;
-  const env = [];
+  const env = [...baseEnv];
   const nested = (src) => {
     if (depth >= MAX_DEPTH) {
       limitHit = true;
       return;
     }
-    for (const c of lexCommands(src, depth + 1)) resolveInto(c, depth + 1, out, state);
+    for (const c of lexCommands(src, depth + 1)) resolveInto(c, depth + 1, out, state, [...env]);
   };
   const emit = (argv) => {
     const e = [...env];
@@ -733,7 +735,7 @@ function resolveInto(cmd, depth, out, state) {
       limitHit = true;
       return;
     }
-    resolveInto({ argv, heredocs: [] }, depth + 1, out, state);
+    resolveInto({ argv, heredocs: [] }, depth + 1, out, state, [...env]);
   };
   // 'cond' when an if/elif/while/until keyword was read off this command (zsh's `if cond { … }`),
   // 'repeat' for zsh's `repeat N`
@@ -755,7 +757,7 @@ function resolveInto(cmd, depth, out, state) {
     a = a.slice(k);
     if (!a.length) {
       // `HUSKY=0` on its own line sets it for the commands after it
-      for (const e of env) state.env.push(e);
+      for (const e of env.slice(baseEnv.length)) state.env.push(e);
       return;
     }
     const name = commandName(a[0]);
@@ -808,7 +810,7 @@ function resolveInto(cmd, depth, out, state) {
       if (!cond) return;
       keyword = null;
     }
-    if (name === 'export' || name === 'declare' || name === 'typeset') for (const w of a.slice(1)) if (ASSIGNMENT.test(w)) state.env.push(w);
+    if (name === 'export' || name === 'declare' || name === 'typeset' || name === 'readonly' || name === 'local') for (const w of a.slice(1)) if (ASSIGNMENT.test(w)) state.env.push(w);
     const scripts = Object.hasOwn(SCRIPT_RUNNERS, name) ? SCRIPT_RUNNERS[name](a) : null;
     if (scripts != null) {
       if ((name === 'su' || name === 'runuser') && loginShell(a)) moved();
