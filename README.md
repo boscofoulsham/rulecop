@@ -299,12 +299,12 @@ For Claude Code ([hooks docs](https://code.claude.com/docs/en/hooks)) it adds th
     "PreToolUse": [
       {
         "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "npx -y rulecop@0.1.1 hook pre-tool-use --agent claude", "timeout": 30 }]
+        "hooks": [{ "type": "command", "command": "npx -y rulecop@0.1.2 hook pre-tool-use --agent claude", "timeout": 30 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "npx -y rulecop@0.1.1 hook stop --agent claude", "timeout": 120 }]
+        "hooks": [{ "type": "command", "command": "npx -y rulecop@0.1.2 hook stop --agent claude", "timeout": 120 }]
       }
     ]
   }
