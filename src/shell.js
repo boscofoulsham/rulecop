@@ -378,6 +378,9 @@ const RESERVED = new Set(['!', '{', '}', 'if', 'then', 'else', 'elif', 'fi', 'do
 // Keywords followed by a condition, and the words that end a condition or body in zsh's short forms
 const ZSH_CONDITION = new Set(['if', 'elif', 'while', 'until']);
 const ZSH_SPLIT = new Set(['{', '}', 'then', 'else', 'elif', 'fi', 'do', 'done', 'always']);
+// After if/elif/while/until, a `]]` also ends the condition: zsh's brace-less short form
+// `if [[ -d .git ]] rm -rf /` runs the words after it (SHORT_LOOPS, on by default in zsh 5.9)
+const ZSH_COND_SPLIT = new Set([...ZSH_SPLIT, ']]']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish']);
 
 /**
@@ -516,6 +519,11 @@ const WRAPPERS = {
   'dotenv-cli': (a) => (a.includes('--') ? a.slice(a.indexOf('--') + 1) : a.slice(skipOptions(a, 1, 'ecvp'))),
   npx: (a) => a.slice(skipOptions(a, 1, 'p', ['package'])),
   bunx: (a) => a.slice(skipOptions(a, 1, 'p', ['package'])),
+  // zsh's precommand modifiers (https://zsh.sourceforge.io/Doc/Release/Shell-Grammar.html#Precommand-Modifiers):
+  // `noglob cmd`, `nocorrect cmd` and `- cmd` run cmd (zsh 5.9: `noglob git push -f` pushes)
+  noglob: (a) => a.slice(1),
+  nocorrect: (a) => a.slice(1),
+  '-': (a) => a.slice(1),
 };
 
 // runuser -u <user> (or --user) runs the command after its options, not a shell
@@ -768,7 +776,20 @@ function resolveInto(cmd, depth, out, state) {
     // anywhere else it is a plain word, as in `git push origin always --force`. And `repeat N` splits
     // only a `{ … }` body: in `repeat 2 git push origin then --force`, `then` is an argument.
     const isAlways = (w, i) => w === 'always' && (i > 0 ? a[i - 1] === '}' : afterClose);
-    const cond = keyword === 'cond' && a.some((w) => ZSH_SPLIT.has(w));
+    // `if [[ -n $x && -d .git ]] git push -f`: the lexer splits at the && inside [[ ]], so the `if`
+    // is in an earlier piece. Words after a `]]` are read as a command of their own too (in bash
+    // `[[ … ]] cmd` is a syntax error, so this only adds reading)
+    if (keyword !== 'cond') {
+      const j = a.indexOf(']]');
+      if (j > 0 && j < a.length - 1) {
+        if (depth >= MAX_DEPTH) {
+          limitHit = true;
+          return;
+        }
+        resolveInto({ argv: [...env, ...a.slice(j + 1)], heredocs: cmd.heredocs }, depth + 1, out, state);
+      }
+    }
+    const cond = keyword === 'cond' && a.some((w) => ZSH_COND_SPLIT.has(w));
     if (cond || (braced && (keyword === 'repeat' || a.some(isAlways)))) {
       if (depth >= MAX_DEPTH) {
         limitHit = true;
@@ -780,7 +801,7 @@ function resolveInto(cmd, depth, out, state) {
         seg = [];
       };
       a.forEach((w, i) => {
-        if (cond ? ZSH_SPLIT.has(w) : w === '{' || w === '}' || isAlways(w, i)) flush();
+        if (cond ? ZSH_COND_SPLIT.has(w) : w === '{' || w === '}' || isAlways(w, i)) flush();
         else seg.push(w);
       });
       flush();
@@ -858,8 +879,8 @@ function resolveInto(cmd, depth, out, state) {
 }
 
 let memo = { src: null, cmds: null };
-// The variables the built-in bans read (hook managers and git config from the environment)
-const LINE_ENV = /^(?:HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|SKIP|GIT_CONFIG\w*)\+?=/;
+// The variables the built-in bans read (hook managers, git config and the repo git uses from the environment)
+const LINE_ENV = /^(?:HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|SKIP|GIT_CONFIG\w*|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR)\+?=/;
 
 /**
  * The commands a command line runs, as argv arrays, with wrappers (sudo, env, xargs, nohup, timeout,

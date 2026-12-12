@@ -266,8 +266,10 @@ export const MAX_HOOKS_LOOKUPS = 8;
  * gitHooksFolder for the repo a git command points at (`git -C src`, `--work-tree=.`), cached by
  * folder and options. At most MAX_HOOKS_LOOKUPS distinct lookups, all of them together within
  * `budgetMs`, so a command with many `git -C` can't hold the hook up; past either, null (unknown).
+ * `until` (a Date.now() time): no lookup runs past it either, so a hanging one can't take a caller
+ * with its own time limit past that limit.
  */
-export function hooksFolderLookup({ max = MAX_HOOKS_LOOKUPS, budgetMs = 5000 } = {}) {
+export function hooksFolderLookup({ max = MAX_HOOKS_LOOKUPS, budgetMs = 5000, until = Infinity } = {}) {
   const memo = new Map();
   let used = 0;
   let spent = 0;
@@ -275,10 +277,11 @@ export function hooksFolderLookup({ max = MAX_HOOKS_LOOKUPS, budgetMs = 5000 } =
     const key = JSON.stringify([cwd, repoArgs]);
     if (memo.has(key)) return memo.get(key);
     let out = null;
-    if (used < max && spent < budgetMs) {
+    const left = Math.min(budgetMs - spent, until - Date.now());
+    if (used < max && left > 0) {
       used += 1;
       const t0 = Date.now();
-      out = gitHooksFolder(cwd, repoArgs, Math.max(1, budgetMs - spent));
+      out = gitHooksFolder(cwd, repoArgs, Math.max(1, left));
       spent += Date.now() - t0;
     }
     memo.set(key, out);

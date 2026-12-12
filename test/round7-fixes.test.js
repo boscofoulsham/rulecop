@@ -1,15 +1,20 @@
-// Tests for the round-7 review fixes (rulecop.review7.md): R7-L2, a plain argument named `always`
-// (or `then` after `repeat N`) no longer splits the command, and R7-L6, the README's glob example
-// for a Next.js route. Each zsh form below was run with zsh 5.9 (`zsh -f -c`) to see what it does.
+// Tests for the round-7 review fixes (rulecop.review7.md): R7-L1, `.[^.]` read the way dash reads
+// it too; R7-L2, a plain argument named `always` (or `then` after `repeat N`) no longer splits the
+// command; R7-L3, zsh's `noglob`, `nocorrect`, `-` and `if [[ … ]] cmd`; R7-L4, GIT_DIR and
+// GIT_WORK_TREE in the environment; R7-L5, the 15 s limit holds with a git lookup hanging; and
+// R7-L6, the README's glob example for a Next.js route. Each zsh form below was run with zsh 5.9
+// (`zsh -f -c`), each dash glob with dash 0.5, and each git form with git 2.43, to see what it does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { builtinViolation } from '../src/bans.js';
 import { globToRegExp, matchesAny } from '../src/glob.js';
-import { loadConfig } from '../src/config.js';
-import { writeFileSync } from 'node:fs';
-import { preToolDecision } from '../src/hooks.js';
+import { loadConfig, normalizeConfig } from '../src/config.js';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { preToolDecision, realPathCached } from '../src/hooks.js';
+import { gitHooksFolder, hooksFolderLookup } from '../src/git.js';
 import { join } from 'node:path';
-import { tmp } from './review/helpers.js';
+import { tmp, git } from './review/helpers.js';
 
 const ban = (name, outside = []) => [{ name, outside }];
 const q1 = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -110,4 +115,134 @@ test('R7-L6: a protect_path rule for app/[[]id]/page.tsx denies an edit to the r
   assert.match(edit('app/[id]/page.tsx') ?? '', /route:/);
   assert.equal(edit('app/i/page.tsx'), null);
   assert.equal(edit('app/[slug]/page.tsx'), null);
+});
+
+// ---- R7-L1 ----------------------------------------------------------------------------------------
+
+function hookRepo(t) {
+  const root = join(tmp(t), 'r');
+  mkdirSync(root);
+  git(root, 'init', '-q');
+  for (const d of ['tmp/cache', 'src/a']) mkdirSync(join(root, d), { recursive: true });
+  let h;
+  const ctx = { root, cwd: root, exists: existsSync, realpath: realPathCached(), hooksFolder: () => (h === undefined ? (h = gitHooksFolder(root)) : h), hooksFolderAt: hooksFolderLookup() };
+  return { root, ctx };
+}
+
+test('R7-L1: a dot glob with [^…] counts as outside when dash`s reading (^ as a member) can match `.`', (t) => {
+  const { ctx } = hookRepo(t);
+  const out = (c) => builtinViolation(ban('rm-rf', ['tmp/']), c, ctx);
+  // dash 0.5: `echo .[^.]` and `echo .[^.x]` print `..`; bash negates and prints the word as is
+  const blocked = ['.[^.]', '.[^.x]', '.[^x.]', '.[^.]*', '.[^[:punct:]]', '.[^^.]', '.*[^.]'];
+  const wrong = blocked.flatMap((g) => CONTEXTS.map((cx) => cx(`rm -rf tmp/${g}/src`))).filter((c) => !out(c));
+  assert.deepEqual(wrong, []);
+  // in the hook context and with no context at all
+  assert.ok(builtinViolation(ban('rm-rf', ['tmp/']), 'rm -rf tmp/.[^.]/src'));
+  // near misses: neither reading can match `.` or `..` (dash prints `.[!.^]` as is), so they stay inside
+  // (dash prints each of these as is, or as a name that isn't `..`)
+  for (const g of ['.[!.^]', '.[a^]', '.[!^.]', '.cache[^.]', '[^.]x', '.[^.]x', '.x[^.]', '.[^.][^.]', '.[^]', '.?[^.]']) {
+    for (const cx of CONTEXTS) assert.ok(!out(cx(`rm -rf tmp/${g}/src`)), cx(g));
+  }
+});
+
+// ---- R7-L3 ----------------------------------------------------------------------------------------
+
+test('R7-L3: zsh`s precommand modifiers and the brace-less `if [[ … ]] cmd` are read', () => {
+  // zsh 5.9 -f runs the command in each of these
+  const blocked = [
+    'noglob git push -f',
+    'nocorrect git push -f',
+    'true; - git push -f',
+    '- git push -f',
+    'repeat 1 nocorrect git push -f',
+    'noglob nocorrect - git push -f',
+    'sudo noglob git push -f',
+    'noglob rm -rf /',
+    'nocorrect git commit --no-verify',
+    'if [[ 1 ]] git push -f',
+    'if [[ -d .git ]] rm -rf /',
+    'if [[ -n $x && -d .git ]] git push -f',
+    'if [[ -n $x || -d .git ]] rm -rf /',
+    'if ! [[ -e x ]] git push -f',
+    'while [[ -n $x ]] git push -f',
+    'if [[ 1 ]] noglob git push -f',
+    'if [[ 1 ]] git commit -n',
+  ];
+  const wrong = blocked.flatMap((c) => CONTEXTS.map((cx) => cx(c))).filter((c) => !hit(c));
+  assert.deepEqual(wrong, []);
+  // near misses: the command is only text, or the condition holds the only words
+  for (const c of ['echo noglob git push -f', 'noglob echo git push -f', 'if [[ -d .git ]] echo rm -rf /', 'if [[ -f x ]]; then ls; fi', 'if [[ -n "git push -f" ]] ls', 'nocorrect git push --force-with-lease']) {
+    for (const cx of CONTEXTS) assert.ok(!hit(cx(c)), cx(c));
+  }
+  // rm's targets after the condition are read as targets
+  const out = (c) => builtinViolation(ban('rm-rf', ['tmp/']), c);
+  assert.ok(!out('if [[ -d tmp ]] rm -rf tmp/x'));
+  assert.ok(out('if [[ -d tmp ]] rm -rf tmp/x src'));
+  assert.ok(!out('noglob rm -rf tmp/x'));
+});
+
+// ---- R7-L4 ----------------------------------------------------------------------------------------
+
+test('R7-L4: GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR in the environment make a hooksPath count as off', (t) => {
+  const { ctx } = hookRepo(t);
+  const off = (c) => builtinViolation(ban('skip-hooks'), c, { ...ctx, hooksFolderAt: hooksFolderLookup() });
+  // git 2.43: `GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit` doesn't run .git/hooks/pre-commit
+  const blocked = [
+    'GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit -m x',
+    'export GIT_WORK_TREE=src; git -c core.hooksPath=.git/hooks commit -m x',
+    'GIT_WORK_TREE=src; git -c core.hooksPath=.git/hooks commit -m x',
+    'GIT_DIR=.git GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit -m x',
+    'GIT_DIR=src/.git git -c core.hooksPath=.git/hooks commit -m x',
+    'GIT_COMMON_DIR=src git -c core.hooksPath=.git/hooks commit -m x',
+    'env GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit -m x',
+    'sudo GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit -m x',
+    'export GIT_WORK_TREE=src && git config core.hooksPath .git/hooks',
+    'export GIT_WORK_TREE=src GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.git/hooks; git commit -m x',
+    'declare -x GIT_WORK_TREE=src; git -c core.hooksPath=.git/hooks commit -m x',
+  ];
+  const wrong = blocked.flatMap((c) => CONTEXTS.map((cx) => cx(c))).filter((c) => !off(c));
+  assert.deepEqual(wrong, []);
+  // near misses: no hooksPath, or another variable
+  for (const c of ['GIT_WORK_TREE=src git commit -m x', 'git -c core.hooksPath=.git/hooks commit -m x', 'GIT_AUTHOR_NAME=x git -c core.hooksPath=.git/hooks commit -m x', 'export GIT_WORK_TREE=src; git status', 'echo GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit']) {
+    for (const cx of CONTEXTS) assert.ok(!off(cx(c)), cx(c));
+  }
+});
+
+// ---- R7-L5 ----------------------------------------------------------------------------------------
+
+// a .git whose HEAD is a FIFO: git blocks opening it until it is killed
+function hangingRepo(dir) {
+  mkdirSync(join(dir, '.git', 'objects'), { recursive: true });
+  mkdirSync(join(dir, '.git', 'refs'));
+  execFileSync('mkfifo', [join(dir, '.git', 'HEAD')]);
+}
+
+test('R7-L5: a hanging git lookup can`t take the hook past its time limit', (t) => {
+  const base = tmp(t);
+  const cfg = normalizeConfig({ rules: [{ id: 'hooks', rule: 'x', confirmed: true, check: { type: 'forbid_command', builtin: 'skip-hooks' } }] });
+  const notes = [];
+  const decide = (cwd, command) => {
+    const t0 = Date.now();
+    const r = preToolDecision(cfg, { tool_name: 'Bash', tool_input: { command }, cwd }, base, { limitMs: 1200, onLimit: (w) => notes.push(w) });
+    return { r, ms: Date.now() - t0 };
+  };
+  // the shell's own repo hangs: each git call would otherwise get its own 5 s
+  const own = join(base, 'own');
+  hangingRepo(own);
+  let d = decide(own, 'git -c core.hooksPath=.git/hooks commit -m x');
+  assert.ok(d.ms < 3000, `took ${d.ms} ms`);
+  assert.match(d.r ?? '', /took more than 1 second/);
+  // a repo given with -C hangs (the lookups' shared 5 s budget is cut to the limit too)
+  const ok = join(base, 'ok');
+  mkdirSync(ok);
+  git(ok, 'init', '-q');
+  hangingRepo(join(ok, 'h'));
+  d = decide(ok, 'git -C h -c core.hooksPath=.git/hooks commit -m x');
+  assert.ok(d.ms < 3000, `took ${d.ms} ms`);
+  assert.ok(d.r, 'denied');
+  // the lookup on its own stops at `until`
+  const look = hooksFolderLookup({ until: Date.now() + 300 });
+  const t0 = Date.now();
+  assert.equal(look(ok, ['-C', 'h']), null);
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
 });

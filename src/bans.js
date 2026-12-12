@@ -175,11 +175,19 @@ function envSkipsHooks(env, ctx, where) {
   return off;
 }
 
+// Environment variables that point git at another repo or work tree, like --git-dir and
+// --work-tree (https://git-scm.com/docs/git#_the_git_repository): `GIT_WORK_TREE=src git -c
+// core.hooksPath=.git/hooks commit` reads the relative path from src/ (git 2.43 skips the hooks)
+const REPO_ENV = /^(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR)\+?=/;
+
 function skipHooks(argv, ban, ctx = {}) {
   const g = gitCommand(argv);
   if (!g) return false;
-  // after a cd, or with git -C / --git-dir / --work-tree, the repo may not be the one the hook knows
-  const where = argv.cwdMoved || g.repo.length ? { moved: !!argv.cwdMoved, repo: g.repo } : null;
+  // after a cd, or with git -C / --git-dir / --work-tree, the repo may not be the one the hook knows.
+  // GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR set for the command (or earlier in the line) aren't
+  // passed to the lookup: the folder counts as unknown, like after a cd (fails closed)
+  const envMoved = !!argv.env && argv.env.some((e) => REPO_ENV.test(e));
+  const where = argv.cwdMoved || envMoved || g.repo.length ? { moved: !!argv.cwdMoved || envMoved, repo: g.repo } : null;
   if (g.configs.some((c) => hooksPathConfig(c, ctx, where))) return true;
   // --config-env core.hooksPath=VAR: the path is in a variable rulecop can't read, so it fails closed
   if (g.configEnvs.some((c) => /^\s*core\.hookspath=/i.test(c))) return true;
@@ -200,10 +208,15 @@ function skipHooks(argv, ban, ctx = {}) {
 // the literal dot), so `tmp/*` and `tmp/.cache*` are fine and `.?`, `.*`, `..*`, `.[.]`,
 // `.[[:punct:]]` and `.[[=.=]]` are not. Brackets are read by glob.js's bracketExpr, the same reader
 // the path globs use; one with a class name it doesn't know counts as able to match `.`. Extglob
-// groups (`@(..)`, `!(x)`) are treated as able to match them.
+// groups (`@(..)`, `!(x)`) are treated as able to match them. A bracket that starts with `^` is read
+// both ways: bash negates it, but dash 0.5 (/bin/sh on Debian and Ubuntu) reads `^` as a plain
+// member, so `.[^.]` is `.x` in bash and `..` in dash; if either reading can match, it counts.
 function globCanMatchDots(part) {
   if (/[@!+*?]\(/.test(part)) return true;
   if (!part.startsWith('.') || !/[*?[]/.test(part)) return false;
+  return dotsMatch(part, true) || (part.includes('[^') && dotsMatch(part, false));
+}
+function dotsMatch(part, caretNegates) {
   let re = '';
   const rest = part.slice(1);
   for (let i = 0; i < rest.length; i++) {
@@ -217,7 +230,7 @@ function globCanMatchDots(part) {
       continue;
     }
     if (c === '[') {
-      const b = bracketExpr(rest, i);
+      const b = bracketExpr(rest, i, { caretNegates });
       if (b) {
         if (b.unknown) return true;
         re += b.negated ? `[^${b.body}]` : b.body ? `[${b.body}]` : '(?!)';
@@ -370,7 +383,7 @@ export const BUILTINS = {
   'skip-hooks': {
     test: skipHooks,
     label: '--no-verify',
-    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath other than the folder the repo runs its hooks from (with git -C, the repo it points at; after a cd, any core.hooksPath), or set from a variable (git -c core.hooksPath=/dev/null, git config core.hooksPath ../x, git --config-env core.hooksPath=VAR), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
+    describe: 'git commands with --no-verify, git commit -n, a core.hooksPath other than the folder the repo runs its hooks from (with git -C, the repo it points at; after a cd, or with GIT_DIR or GIT_WORK_TREE set, any core.hooksPath), or set from a variable (git -c core.hooksPath=/dev/null, git config core.hooksPath ../x, git --config-env core.hooksPath=VAR), and hook managers switched off for a git command (HUSKY=0, LEFTHOOK=0, SKIP=...)',
   },
 };
 

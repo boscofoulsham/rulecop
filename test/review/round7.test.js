@@ -78,7 +78,7 @@ test('round7 control: zsh short forms verified with zsh 5.9', () => {
 
 // ---- R7-L1: `.[^.]` in dash ----------------------------------------------------------------------
 
-test('round7 R7-L1: `outside: tmp/` allows `tmp/.[^.]/src`, which dash expands to tmp/../src', { todo: 'R7-L1 in rulecop.review7.md' }, (t) => {
+test('round7 R7-L1: `outside: tmp/` allows `tmp/.[^.]/src`, which dash expands to tmp/../src', (t) => {
   const { ctx } = hookRepo(t);
   // dash 0.5 reads ^ as a plain member (only ! negates), so [^.] matches "."
   for (const cx of CONTEXTS) assert.ok(builtinViolation(ban('rm-rf', ['tmp/']), cx('rm -rf tmp/.[^.]/src'), ctx), cx(''));
@@ -96,7 +96,7 @@ test('round7 R7-L2: a plain argument named `always` (or `then` after repeat) spl
 
 // ---- R7-L3: zsh precommand modifiers and `if cond cmd` ---------------------------------------------
 
-test('round7 R7-L3: zsh `noglob`, `nocorrect`, `-` and `if [[ … ]] cmd` hide the command', { todo: 'R7-L3 in rulecop.review7.md' }, () => {
+test('round7 R7-L3: zsh `noglob`, `nocorrect`, `-` and `if [[ … ]] cmd` hide the command', () => {
   const hit = (c) => builtinViolation([...ban('rm-rf'), ...ban('force-push')], c);
   // zsh 5.9 -f: each of these runs the command
   for (const c of ['noglob git push -f', 'nocorrect git push -f', 'true; - git push -f', 'repeat 1 nocorrect git push -f', 'if [[ 1 ]] git push -f', 'if [[ -d .git ]] rm -rf /']) assert.ok(hit(c), c);
@@ -104,7 +104,7 @@ test('round7 R7-L3: zsh `noglob`, `nocorrect`, `-` and `if [[ … ]] cmd` hide t
 
 // ---- R7-L4: GIT_WORK_TREE / GIT_DIR in the environment move where a relative hooksPath points ------
 
-test('round7 R7-L4: `GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit` skips the hooks', { todo: 'R7-L4 in rulecop.review7.md' }, (t) => {
+test('round7 R7-L4: `GIT_WORK_TREE=src git -c core.hooksPath=.git/hooks commit` skips the hooks', (t) => {
   const { ctx } = hookRepo(t);
   const off = (c) => builtinViolation(ban('skip-hooks'), c, fresh(ctx));
   // git 2.43: each of these commits without running .git/hooks/pre-commit (the relative path is

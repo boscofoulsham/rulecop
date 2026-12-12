@@ -29,11 +29,13 @@ const classChar = (c) => c.replace(/[\\\]\[^-]/g, '\\$&');
  * { negated, body, end } where body is the JS class contents and end the index of the closing ],
  * or null when there is no closing ] (the [ is then a literal character). `unknown` is set when it
  * holds a class or collating name this reader doesn't know; the caller decides what that means.
+ * caretNegates: false reads a leading ^ as a plain member, as dash 0.5 does (only ! negates there;
+ * bash, zsh and fnmatch also negate with ^).
  */
-export function bracketExpr(s, i) {
+export function bracketExpr(s, i, { caretNegates = true } = {}) {
   let j = i + 1;
   let negated = false;
-  if (s[j] === '!' || s[j] === '^') {
+  if (s[j] === '!' || (caretNegates && s[j] === '^')) {
     negated = true;
     j += 1;
   }

@@ -332,7 +332,10 @@ export function preToolDecision(config, input, root, { onSlow, onLimit, deadline
   let limit = null;
   let reading = 'the tool call';
   // everything that grows with the size of the call (parsing a patch, the command checks, each
-  // changed path) runs inside one wall-clock limit
+  // changed path) runs inside one wall-clock limit. The vm timeout can't stop a git call that is
+  // running (spawnSync), so each git call is also given only the time left before the limit.
+  const limitAt = Date.now() + limitMs;
+  let cut = false;
   const run = runWithin(() => {
     const { command, paths } = toolCallTargets(input);
     const out = { rules: [], complex: false, paths: [] };
@@ -344,8 +347,21 @@ export function preToolDecision(config, input, root, { onSlow, onLimit, deadline
     if (checksCommands) {
       reading = 'the command';
       let hooks;
-      const hooksFolder = () => (hooks === undefined ? (hooks = gitHooksFolder(cwd)) : hooks);
-      const ctx = { onSlow: note, deadline, root, cwd, realpath: realPathCached(), exists: existsSync, hooksFolder, hooksFolderAt: hooksFolderLookup() };
+      // a lookup cut short by the limit has no answer, which would read as "not a repo": the call
+      // is denied for the time limit instead (cut)
+      const hooksFolder = () => {
+        if (hooks !== undefined) return hooks;
+        const left = Math.min(5000, limitAt - Date.now());
+        if (left <= 0) {
+          cut = true;
+          return (hooks = null);
+        }
+        const t0 = Date.now();
+        hooks = gitHooksFolder(cwd, [], left);
+        if (!hooks && left < 5000 && Date.now() - t0 >= left) cut = true;
+        return hooks;
+      };
+      const ctx = { onSlow: note, deadline, root, cwd, realpath: realPathCached(), exists: existsSync, hooksFolder, hooksFolderAt: hooksFolderLookup({ until: limitAt }) };
       out.rules = commandViolations(config, command, ctx);
       out.complex = !!(out.rules.length && tooComplex(command));
     }
@@ -363,7 +379,7 @@ export function preToolDecision(config, input, root, { onSlow, onLimit, deadline
     }
     return out;
   }, limitMs);
-  if (run.timedOut) limit = `checking ${reading} took more than ${Math.max(1, Math.round(limitMs / 1000))} second${Math.round(limitMs / 1000) > 1 ? 's' : ''}`;
+  if (run.timedOut || cut) limit = `checking ${reading} took more than ${Math.max(1, Math.round(limitMs / 1000))} second${Math.round(limitMs / 1000) > 1 ? 's' : ''}`;
   else if (run.value.tooLong) limit = run.value.tooLong;
   else {
     for (const r of run.value.rules) hits.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''}`);
