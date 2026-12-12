@@ -20,11 +20,14 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, lstat
 import { join, dirname, basename, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { commandViolations, pathViolations, toRepoPath, enforcedByHooks } from './checks.js';
-import { gitHooksFolder, hooksFolderLookup } from './git.js';
+import { gitHooksFolder, hooksFolderLookup, realPath } from './git.js';
 import { runWithin } from './regex-safety.js';
 import { parseApplyPatch } from './transcripts/codex.js';
 import { shellJoin } from './shell.js';
 import { tooComplex } from './bans.js';
+
+// realPath lives in git.js (checks.js needs it too); kept exported here for existing callers
+export { realPath };
 
 export const AGENTS = ['claude', 'codex', 'gemini'];
 
@@ -252,23 +255,6 @@ export function toolCallTargets(input) {
     if (p) out.paths.push({ path: p, op: null });
   }
   return out;
-}
-
-// The real path of p, following symlinks; for a file that doesn't exist yet, its nearest existing folder's.
-export function realPath(p) {
-  const tail = [];
-  let cur = resolve(p);
-  for (let i = 0; i < 4096; i++) {
-    try {
-      return join(realpathSync.native(cur), ...tail.reverse());
-    } catch {
-      const up = dirname(cur);
-      if (up === cur) return resolve(p);
-      tail.push(basename(cur));
-      cur = up;
-    }
-  }
-  return resolve(p);
 }
 
 /**

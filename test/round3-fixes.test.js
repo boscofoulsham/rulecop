@@ -118,17 +118,21 @@ test('R3-L2: past the nesting or wrapper limits, every ban counts as broken', ()
     for (let i = 0; i < n; i++) s = `$(${s})`;
     return s;
   };
+  // Each sh -c level doubles the backslashes, so shells(n) is about 2^n characters long: shells(26)
+  // was a 134 MB command line that took more than the 2 GB V8 heap of a macOS CI runner to parse
+  // (the hook refuses anything over MAX_COMMAND_CHARS, 2 MB, before parsing it). sh -c and eval
+  // levels count toward the same depth limit, so 20 sh -c levels plus 5 evals go past it at 2 MB.
   const shells = (n, x) => {
     let s = x;
     for (let i = 0; i < n; i++) s = `sh -c ${JSON.stringify(s)}`;
     return s;
   };
-  for (const c of ['sudo '.repeat(32) + 'git push -f', 'sudo '.repeat(40) + 'ls', deep(25, 'ls'), deep(30, 'git status'), '`'.repeat(1) + deep(30, 'ls') + '`', shells(26, 'ls'), 'eval '.repeat(30) + 'ls']) {
+  for (const c of ['sudo '.repeat(32) + 'git push -f', 'sudo '.repeat(40) + 'ls', deep(25, 'ls'), deep(30, 'git status'), '`'.repeat(1) + deep(30, 'ls') + '`', shells(20, 'eval '.repeat(5) + 'ls'), shells(5, 'eval '.repeat(20) + 'ls'), 'eval '.repeat(30) + 'ls']) {
     assert.ok(tooComplex(c), c.slice(0, 60));
     for (const name of ['force-push', 'rm-rf', 'reset-hard', 'skip-hooks']) assert.ok(ban(name)(c), `${name}: ${c.slice(0, 60)}`);
   }
   // just under the limits: read in full
-  for (const c of ['sudo '.repeat(30) + 'ls', deep(20, 'ls'), shells(20, 'ls')]) {
+  for (const c of ['sudo '.repeat(30) + 'ls', deep(20, 'ls'), shells(20, 'ls'), shells(20, 'eval '.repeat(4) + 'ls'), shells(5, 'eval '.repeat(19) + 'ls')]) {
     assert.ok(!tooComplex(c), c.slice(0, 60));
     assert.ok(!ban('force-push')(c));
   }

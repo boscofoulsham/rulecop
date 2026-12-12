@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { join, resolve, dirname, basename } from 'node:path';
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
@@ -225,6 +225,23 @@ export function readWorkingFile(root, relPath) {
   } catch {
     return null;
   }
+}
+
+// The real path of p, following symlinks; for a file that doesn't exist yet, its nearest existing folder's.
+export function realPath(p) {
+  const tail = [];
+  let cur = resolve(p);
+  for (let i = 0; i < 4096; i++) {
+    try {
+      return join(realpathSync.native(cur), ...tail.reverse());
+    } catch {
+      const up = dirname(cur);
+      if (up === cur) return resolve(p);
+      tail.push(basename(cur));
+      cur = up;
+    }
+  }
+  return resolve(p);
 }
 
 /** The commit HEAD's history had at a time (ISO timestamp), or null. */

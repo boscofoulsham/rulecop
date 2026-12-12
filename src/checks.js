@@ -1,6 +1,6 @@
 import { relative, isAbsolute } from 'node:path';
 import { matchesAny, normalizePath } from './glob.js';
-import { readWorkingFile, readBaseFile, commitBefore, gitHooksFolder, hooksFolderLookup } from './git.js';
+import { readWorkingFile, readBaseFile, commitBefore, gitHooksFolder, hooksFolderLookup, realPath } from './git.js';
 import { commitMessagesFromCommand } from './shell.js';
 import { timedTest } from './regex-safety.js';
 import { builtinViolation } from './bans.js';
@@ -19,11 +19,21 @@ function blockedByRulecop(ev) {
   return notExecuted(ev) && /\brulecop\b/i.test(ev.result.text);
 }
 
+// An agent can name a file through a symlink to the repo while git reports the repo's real path:
+// on macOS /tmp is /private/tmp and $TMPDIR (/var/folders/...) is /private/var/folders/..., and a
+// linked folder (~/code -> /Volumes/work/code) does the same anywhere. Such a path is compared
+// again with both sides' symlinks followed before it counts as outside the repo.
 function toRepoPath(p, root) {
   const n = normalizePath(p);
   if (!isAbsolute(n) && !/^[A-Za-z]:\//.test(n)) return n;
   const rel = normalizePath(relative(root, n));
-  return rel.startsWith('..') ? n : rel;
+  if (!outsideRel(rel)) return rel;
+  const real = normalizePath(relative(realPath(root), realPath(n)));
+  return outsideRel(real) ? n : real;
+}
+
+function outsideRel(rel) {
+  return rel === '..' || rel.startsWith('../') || isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
 }
 
 function oneLine(s, max = 120) {
