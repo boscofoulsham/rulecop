@@ -1,6 +1,6 @@
 {
   "name": "rulecop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Check whether your coding agent actually followed the rules in CLAUDE.md, AGENTS.md and GEMINI.md, and block it when it didn't.",
   "type": "module",
   "bin": {
