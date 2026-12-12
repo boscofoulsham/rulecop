@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, lstatSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
 import { join, dirname, basename, isAbsolute, resolve, relative, delimiter } from 'node:path';
 import { homedir } from 'node:os';
-import { commandViolations, pathViolations, toRepoPath, enforcedByHooks } from './checks.js';
+import { commandViolations, pathViolations, toRepoPath, writtenRepoPath, enforcedByHooks } from './checks.js';
 import { gitHooksFolder, hooksFolderLookup, realPath } from './git.js';
 import { runWithin } from './regex-safety.js';
 import { parseApplyPatch } from './transcripts/codex.js';
@@ -359,7 +359,10 @@ export function preToolDecision(config, input, root, { onSlow, onLimit, deadline
         const rel = toRepoPath(abs, root);
         const realRel = toRepoPath(realPath(abs), realRoot);
         const isNew = p.op ? p.op === 'add' && !existsSync(abs) : !existsSync(abs);
-        const shown = realRel !== rel && !isAbsolute(realRel) ? `${rel} -> ${realRel}` : rel;
+        // the note shows the path as the agent wrote it, and where it really goes if that differs
+        // (toRepoPath already follows a link outside the repo, so rel can't show it)
+        const written = writtenRepoPath(abs, root);
+        const shown = realRel !== written && !isAbsolute(realRel) ? `${written} -> ${realRel}` : written;
         for (const r of pathViolations(config, [rel, realRel], { isNew })) out.paths.push(`${r.id}: "${r.text}"${r.source ? ` (${r.source})` : ''} [${shown}]`);
       }
     }

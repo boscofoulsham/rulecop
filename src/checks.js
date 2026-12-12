@@ -32,6 +32,15 @@ function toRepoPath(p, root) {
   return outsideRel(real) ? n : real;
 }
 
+// The path as written: relative to the repo if it is inside it as spelled, else unchanged (no
+// symlinks followed). For messages that show the agent the path it used.
+function writtenRepoPath(p, root) {
+  const n = normalizePath(p);
+  if (!isAbsolute(n) && !/^[A-Za-z]:\//.test(n)) return n;
+  const rel = normalizePath(relative(root, n));
+  return outsideRel(rel) ? n : rel;
+}
+
 function outsideRel(rel) {
   return rel === '..' || rel.startsWith('../') || isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
 }
@@ -441,4 +450,4 @@ export function pathViolations(config, repoPaths, { isNew = true } = {}) {
   return out;
 }
 
-export { toRepoPath };
+export { toRepoPath, writtenRepoPath };

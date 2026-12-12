@@ -9,7 +9,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { symlinkSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { toRepoPath } from '../src/checks.js';
+import { toRepoPath, writtenRepoPath } from '../src/checks.js';
+import { preToolDecision } from '../src/hooks.js';
+import { normalizeConfig } from '../src/config.js';
 import { repo, run, write, transcript, checkJson } from './review/helpers.js';
 
 // The repo reached through a symlink, with its real path, as on macOS.
@@ -57,4 +59,25 @@ test('check: an edit to a protected file through a symlinked path is reported (p
   const res = c.report.results.find((x) => x.status === 'fail');
   assert.ok(res, c.stdout + c.stderr);
   assert.deepEqual(res.evidence.map((e) => e.where), ['prisma/migrations/001.sql']);
+});
+
+test('hook: a denial for a path written through a link to the repo shows the path as written and where it goes', (t) => {
+  const r = linkedRepo(t, '- Never use `any`.\n', { 'prisma/migrations/001.sql': 'x\n', 'prisma/x.txt': 'x\n' });
+  symlinkSync(join(r.real, 'prisma'), join(r.real, 'inlink'));
+  const cfg = normalizeConfig({ rules: [{ id: 'mig', rule: 'Never edit migrations.', confirmed: true, check: { type: 'protect_path', paths: ['prisma/migrations/**'] } }] });
+  const note = (file, root) => {
+    const reason = preToolDecision(cfg, { tool_name: 'Write', tool_input: { file_path: file, content: 'y' }, cwd: root }, root);
+    assert.ok(reason, file);
+    return reason.match(/^- mig: .*\[(.*)\]$/m)[1];
+  };
+  const viaLink = join(r.link, 'prisma', 'migrations', '001.sql');
+  const fwd = (p) => p.replace(/\\/g, '/');
+  assert.equal(writtenRepoPath(viaLink, r.real), fwd(viaLink));
+  assert.equal(note(viaLink, r.real), `${fwd(viaLink)} -> prisma/migrations/001.sql`);
+  // the real path under the link root, and an in-repo link: written form first, then the real one
+  assert.equal(note(join(r.real, 'prisma', 'migrations', '001.sql'), r.link), `${fwd(join(r.real, 'prisma', 'migrations', '001.sql'))} -> prisma/migrations/001.sql`);
+  assert.equal(note(join(r.real, 'inlink', 'migrations', '001.sql'), r.real), 'inlink/migrations/001.sql -> prisma/migrations/001.sql');
+  // written the way the root is spelled: no arrow
+  assert.equal(note(join(r.real, 'prisma', 'migrations', '001.sql'), r.real), 'prisma/migrations/001.sql');
+  assert.equal(note(join(r.link, 'prisma', 'migrations', '001.sql'), r.link), 'prisma/migrations/001.sql');
 });

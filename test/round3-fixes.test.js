@@ -120,8 +120,10 @@ test('R3-L2: past the nesting or wrapper limits, every ban counts as broken', ()
   };
   // Each sh -c level doubles the backslashes, so shells(n) is about 2^n characters long: shells(26)
   // was a 134 MB command line that took more than the 2 GB V8 heap of a macOS CI runner to parse
-  // (the hook refuses anything over MAX_COMMAND_CHARS, 2 MB, before parsing it). sh -c and eval
-  // levels count toward the same depth limit, so 20 sh -c levels plus 5 evals go past it at 2 MB.
+  // (the hook refuses a command over MAX_COMMAND_CHARS, 2,000,000 characters, before parsing it).
+  // sh -c and eval levels count toward the same depth limit, so 20 sh -c levels plus 5 evals go past
+  // it in about 2.1 million characters. That is just over the hook's own size limit, which doesn't
+  // matter here: tooComplex and the bans are called directly (R5-L5 pins the size limit).
   const shells = (n, x) => {
     let s = x;
     for (let i = 0; i < n; i++) s = `sh -c ${JSON.stringify(s)}`;

@@ -211,6 +211,41 @@ test('R5-L5: a command over the size limit is denied with a short note, without 
   assert.ok(!preToolUse(r2.root, 'Bash', { command: cmd }, hookEnv(r2)).denied);
 });
 
+test('R5-L5: the size limit is exactly 2,000,000 characters of the command (JavaScript string length)', () => {
+  assert.equal(MAX_COMMAND_CHARS, 2_000_000);
+  const cfg = normalizeConfig({ rules: [{ id: 'no-force', rule: 'x', confirmed: true, check: { type: 'forbid_command', builtin: 'force-push' } }] });
+  const decide = (command) => {
+    let note = null;
+    const reason = preToolDecision(cfg, { tool_name: 'Bash', tool_input: { command }, cwd: '/nonexistent' }, '/nonexistent', { onLimit: (w) => (note = w) });
+    return { reason, note };
+  };
+  const sized = (head, n, fill = 'a') => head + fill.repeat(n - head.length);
+  // exactly at the limit: read in full, so the force push is found (not refused for its length)
+  const at = decide(sized('git push --force origin ', 2_000_000));
+  assert.equal(at.note, null);
+  assert.match(at.reason, /it breaks a project rule\.\n- no-force:/);
+  assert.equal(decide(sized('ls ', 2_000_000)).reason, null);
+  // one over: refused without being read
+  const over = decide(sized('git push --force origin ', 2_000_001));
+  assert.equal(over.note, 'the command is too long for it to check (2,000,001 characters; the limit is 2,000,000)');
+  assert.match(over.reason, /too long for it to check/);
+  assert.doesNotMatch(over.reason, /no-force/);
+  // characters are UTF-16 code units: an emoji counts as 2
+  const emoji = 'ls ' + '\u{1F600}'.repeat(999_998);
+  assert.equal(decide(emoji + 'a').note, null);
+  assert.match(decide(emoji + 'ab').note, /2,000,001 characters/);
+});
+
+test('R5-L5: the limit counts characters of the command, not bytes of the hook input', (t) => {
+  const r = confirmedRepo(t, '- Never `git push --force`.\n');
+  // 2,000,000 characters, about 4 MB of JSON on stdin: still read, and denied for the force push
+  const head = 'git push --force origin ';
+  const d = preToolUse(r.root, 'Bash', { command: head + '\u00e9'.repeat(2_000_000 - head.length) }, hookEnv(r));
+  assert.ok(d.denied, d.stdout + d.stderr);
+  assert.match(d.reason, /it breaks a project rule/);
+  assert.doesNotMatch(d.reason, /too long/);
+});
+
 test('R5-L5: command checks that run past the time limit deny the call (they never let it through)', () => {
   const cfg = normalizeConfig({ rules: [{ id: 'no-wipe', rule: 'x', confirmed: true, check: { type: 'forbid_command', builtin: 'rm-rf', outside: 'tmp/' } }] });
   const cmd = 'rm -rf ' + Array.from({ length: 60000 }, (_, i) => `tmp/a${i}`).join(' ');
